@@ -1,0 +1,9 @@
+<resources>
+    <string name="app_name">ChillBox</string>
+    <string name="app_subtitle">Сборник спокойных головоломок</string>
+    <string name="about_title">О приложении</string>
+    <string name="about_author">Вячеслав Гау</string>
+    <string name="about_version">Версия 2.9.8 • Дуэли 2P • Саундтрек • Маскот • 4 стиля • 8 игр</string>
+    <string name="about_description">Спокойный офлайн-сборник логических игр без рекламы, подписок и таймеров. Приложение не использует интернет и не собирает личные данные — весь прогресс хранится только на вашем устройстве.</string>
+    <string name="privacy_note">Конфиденциальность: 0 трекеров • 0 рекламы • 100% офлайн</string>
+</resources>

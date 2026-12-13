@@ -1,0 +1,36 @@
+# Generated Android and Gradle files
+.gradle/
+.kotlin/
+**/build/
+.externalNativeBuild/
+.cxx/
+captures/
+*.apk
+*.apks
+*.aab
+*.dex
+*.hprof
+*.log
+
+# Machine-specific IDE files
+.idea/
+.vscode/
+*.iml
+local.properties
+.DS_Store
+Thumbs.db
+
+# Local signing and authentication
+*.jks
+*.keystore
+*.p12
+*.pem
+*.key
+*.pfx
+key.properties
+keystore.properties
+signing.properties
+secrets.properties
+.env
+.env.*
+google-services.json
