@@ -23,6 +23,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -65,11 +70,48 @@ fun rememberDialogMaxWidth(widePrefer: Boolean = false): Dp {
     val h = cfg.screenHeightDp
     val minSide = min(w, h)
     return when {
+        widePrefer && w >= 840 -> 720.dp
         widePrefer && w >= 600 -> 660.dp
-        minSide >= 600 -> 500.dp
+        minSide >= 600 -> 520.dp
         w > h && w >= 560 -> 540.dp
         else -> 390.dp
     }
+}
+
+/**
+ * Captures real Activity WindowInsets.safeDrawing on ALL 4 edges (top, bottom, left, right)
+ * BEFORE entering a Dialog window (where Android 15/16 resets insets to 0).
+ * Handles portrait 3-button nav bars, tablet bars, AND landscape left/right cutouts & nav bars.
+ */
+@Composable
+fun rememberSafeDialogPadding(): PaddingValues {
+    val cfg = LocalConfiguration.current
+    val density = LocalDensity.current
+    val layoutDir = LocalLayoutDirection.current
+    val isLandscape = cfg.screenWidthDp > cfg.screenHeightDp
+    val isShortH = cfg.screenHeightDp < 520
+
+    val topPx = WindowInsets.safeDrawing.getTop(density)
+    val botPx = WindowInsets.safeDrawing.getBottom(density)
+    val leftPx = WindowInsets.safeDrawing.getLeft(density, layoutDir)
+    val rightPx = WindowInsets.safeDrawing.getRight(density, layoutDir)
+
+    val topDp = with(density) { topPx.toDp() }
+    val botDp = with(density) { botPx.toDp() }
+    val leftDp = with(density) { leftPx.toDp() }
+    val rightDp = with(density) { rightPx.toDp() }
+
+    val safeTop = maxOf(topDp, if (isShortH) 10.dp else 28.dp) + if (isShortH) 6.dp else 12.dp
+    val safeBottom = maxOf(botDp, if (isShortH) 12.dp else 54.dp) + if (isShortH) 6.dp else 14.dp
+    val safeLeft = maxOf(leftDp, if (isLandscape) 20.dp else 14.dp) + if (isLandscape && leftPx > 0) 8.dp else 0.dp
+    val safeRight = maxOf(rightDp, if (isLandscape) 20.dp else 14.dp) + if (isLandscape && rightPx > 0) 8.dp else 0.dp
+
+    return PaddingValues(
+        start = safeLeft,
+        top = safeTop,
+        end = safeRight,
+        bottom = safeBottom
+    )
 }
 
 @Composable

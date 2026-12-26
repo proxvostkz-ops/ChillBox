@@ -13,11 +13,28 @@ android {
         applicationId = "com.coldstar.chillbox"
         minSdk = 26
         targetSdk = 36
-        versionCode = 40
-        versionName = "2.9.9"
+        versionCode = 82
+        versionName = "3.0.41"
+        val key = providers.gradleProperty("CHILLTOWN_PLAY_PUBLIC_KEY").orNull.orEmpty().trim()
+        require(key.matches(Regex("[a-zA-Z0-9+/=]*")))
+        buildConfigField("String", "TOWN_PLAY_KEY", "\"$key\"")
+    }
+
+    sourceSets {
+        getByName("release").java.srcDir("src/play/java")
+        getByName("debug").java.srcDir("src/play/java")
     }
 
     buildTypes {
+        create("preview") {
+            initWith(getByName("debug"))
+            isDebuggable = false
+            isMinifyEnabled = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            applicationIdSuffix = ".preview"
+            versionNameSuffix = "-preview"
+            matchingFallbacks += "release"
+        }
         release {
             isMinifyEnabled = true
             isShrinkResources = true
@@ -39,6 +56,7 @@ android {
     }
 
     buildFeatures {
+        buildConfig = true
         compose = true
     }
 
@@ -48,6 +66,9 @@ android {
 }
 
 dependencies {
+    implementation("com.google.android.gms:play-services-auth:21.3.0")
+    "debugImplementation"("com.android.billingclient:billing:8.3.0")
+    "releaseImplementation"("com.android.billingclient:billing:8.3.0")
     testImplementation("junit:junit:4.13.2")
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)

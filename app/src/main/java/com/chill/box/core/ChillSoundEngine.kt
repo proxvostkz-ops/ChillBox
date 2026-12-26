@@ -32,10 +32,36 @@ class ChillSoundEngine(context: Context) {
         1046.50, 1174.66, 1318.51, 1567.98, 1760.00
     )
 
-    private var tracksInitialized = false
-    private val tracks: List<AudioTrack?> by lazy {
-        tracksInitialized = true
-        frequencies.map { freq -> buildKalimbaTrack(freq, durationMs = 115, gain = 0.38) }
+    // The same worker owns creation, playback and release of every AudioTrack.
+    private val worker = java.util.concurrent.Executors.newSingleThreadExecutor { job ->
+        Thread(job, "ChillBox-Audio").apply { isDaemon = true }
+    }
+    @Volatile private var generation = 0L
+    private var closed = false
+    private val notes = Array(frequencies.size) { index ->
+        lazy(LazyThreadSafetyMode.NONE) { buildKalimbaTrack(frequencies[index], 115, .38) }
+    }
+
+    @Synchronized private fun enqueue(action: () -> Unit) {
+        if (closed) return
+        val request = generation
+        worker.execute { if (request == generation) action() }
+    }
+
+    fun warmUp(game: Boolean) {
+        enqueue { clickTrack }
+        if (game) {
+            enqueue { notes[0].value }
+            enqueue { placeTrack }
+        }
+    }
+
+    private fun play(sound: () -> AudioTrack?) {
+        val request = generation
+        enqueue {
+            val track = sound()
+            if (request == generation) playStatic(track)
+        }
     }
 
     private var placeInitialized = false
@@ -244,55 +270,52 @@ class ChillSoundEngine(context: Context) {
     }.getOrNull()
 
     fun playTileTick(stepIndex: Int, soundEnabled: Boolean, hapticEnabled: Boolean) {
-        if (soundEnabled) {
-            val track = tracks[stepIndex.coerceIn(0, tracks.lastIndex)]
-            playStatic(track)
-        }
+        if (soundEnabled) play { notes[stepIndex.coerceIn(notes.indices)].value }
         if (hapticEnabled) vibrateLight(11L, 42)
     }
 
     fun playClearPop(soundEnabled: Boolean, hapticEnabled: Boolean) {
-        if (soundEnabled) playStatic(clearTrack)
+        if (soundEnabled) play { clearTrack }
         if (hapticEnabled) vibrateLight(22L, 85)
     }
 
     fun playVictoryChime(soundEnabled: Boolean, hapticEnabled: Boolean) {
-        if (soundEnabled) playStatic(victoryTrack)
+        if (soundEnabled) play { victoryTrack }
         if (hapticEnabled) vibrateLight(30L, 110)
     }
 
     fun playPlaceThud(soundEnabled: Boolean, hapticEnabled: Boolean) {
-        if (soundEnabled) playStatic(placeTrack)
+        if (soundEnabled) play { placeTrack }
         if (hapticEnabled) vibrateLight(14L, 58)
     }
 
     fun playButtonClick(soundEnabled: Boolean, hapticEnabled: Boolean) {
-        if (soundEnabled) playStatic(clickTrack)
+        if (soundEnabled) play { clickTrack }
         if (hapticEnabled) vibrateLight(9L, 32)
     }
 
     fun playRotateTick(soundEnabled: Boolean, hapticEnabled: Boolean) {
-        if (soundEnabled) playStatic(rotateTrack)
+        if (soundEnabled) play { rotateTrack }
         if (hapticEnabled) vibrateLight(10L, 38)
     }
 
     fun playWaterPour(soundEnabled: Boolean, hapticEnabled: Boolean) {
-        if (soundEnabled) playStatic(waterTrack)
+        if (soundEnabled) play { waterTrack }
         if (hapticEnabled) vibrateLight(15L, 52)
     }
 
     fun playUndoWhoosh(soundEnabled: Boolean, hapticEnabled: Boolean) {
-        if (soundEnabled) playStatic(undoTrack)
+        if (soundEnabled) play { undoTrack }
         if (hapticEnabled) vibrateLight(12L, 45)
     }
 
     fun playBlockedBump(soundEnabled: Boolean, hapticEnabled: Boolean) {
-        if (soundEnabled) playStatic(bumpTrack)
+        if (soundEnabled) play { bumpTrack }
         if (hapticEnabled) vibrateLight(24L, 95)
     }
 
     fun playDeadlock(soundEnabled: Boolean, hapticEnabled: Boolean) {
-        if (soundEnabled) playStatic(deadlockTrack)
+        if (soundEnabled) play { deadlockTrack }
         if (hapticEnabled) vibrateLight(38L, 115)
     }
 
@@ -320,8 +343,14 @@ class ChillSoundEngine(context: Context) {
         runCatching { if (track?.playState == AudioTrack.PLAYSTATE_PLAYING) track.stop() }
     }
 
-    fun stopAll() {
-        if (tracksInitialized) tracks.forEach { stopOne(it) }
+    @Synchronized fun stopAll() {
+        if (closed) return
+        generation++
+        worker.execute { stopTracks() }
+    }
+
+    private fun stopTracks() {
+        notes.forEach { if (it.isInitialized()) stopOne(it.value) }
         if (placeInitialized) stopOne(placeTrack)
         if (clickInitialized) stopOne(clickTrack)
         if (rotateInitialized) stopOne(rotateTrack)
@@ -333,8 +362,16 @@ class ChillSoundEngine(context: Context) {
         if (deadlockInitialized) stopOne(deadlockTrack)
     }
 
-    fun release() {
-        if (tracksInitialized) tracks.forEach { runCatching { it?.release() } }
+    @Synchronized fun release() {
+        if (closed) return
+        closed = true
+        generation++
+        worker.execute { releaseTracks() }
+        worker.shutdown()
+    }
+
+    private fun releaseTracks() {
+        notes.forEach { if (it.isInitialized()) runCatching { it.value?.release() } }
         if (placeInitialized) runCatching { placeTrack?.release() }
         if (clickInitialized) runCatching { clickTrack?.release() }
         if (rotateInitialized) runCatching { rotateTrack?.release() }

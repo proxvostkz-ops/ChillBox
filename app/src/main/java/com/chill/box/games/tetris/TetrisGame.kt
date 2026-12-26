@@ -1,5 +1,7 @@
 package com.chill.box.games.tetris
 
+import com.chill.box.core.StarEconomy
+
 import android.app.Application
 import android.content.Context
 import androidx.activity.compose.BackHandler
@@ -40,6 +42,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.graphics.drawscope.translate
+import com.chill.box.core.CampaignDifficulty
 import com.chill.box.core.cachedBoard
 import com.chill.box.core.rememberBoardLayer
 import androidx.compose.ui.Alignment
@@ -65,6 +68,9 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.chill.box.core.AppPalette
 import com.chill.box.core.GameTutorialDialog
+import com.chill.box.core.DuelPhase
+import com.chill.box.core.FoxMoves
+import com.chill.box.core.GameFoxy
 import com.chill.box.core.HubGame
 import com.chill.box.core.HubSettingsViewModel
 import com.chill.box.core.LocalAppPalette
@@ -97,13 +103,14 @@ import com.chill.box.core.TabletSidebarPanel
 import com.chill.box.core.TabletStatusBox
 import com.chill.box.core.computeWindowLayout
 import com.chill.box.core.drawShockwaveBurst
-import com.chill.box.core.drawStyledArcadeBlock
+import com.chill.box.core.drawGameTile
 import com.chill.box.core.drawStyledBoardFrame
 import com.chill.box.core.drawStyledWell
 import androidx.compose.runtime.mutableFloatStateOf
 import com.chill.box.core.ChillMotion
 import com.chill.box.core.DEADLOCK_TITLE
-import com.chill.box.core.DEADLOCK_MESSAGE
+import com.chill.box.core.GameDeadlockDialog
+import com.chill.box.core.GameBackMenuDialog
 import com.chill.box.core.Volumetric3DSurface
 import com.chill.box.core.brightenForCap
 import com.chill.box.core.darkenForLip
@@ -223,6 +230,7 @@ data class TetrisUiState(
     val classicBestScore: Int = 0,
     val classicCurrentScore: Int = 0,
     val digLevel: Int = 1,
+    val menuDigLevel: Int = 1,
     val goldCells: Set<Int> = emptySet(),
     val isLevelCompleted: Boolean = false,
     val board: List<TileColor?> = List(TETRIS_CELLS) { null },
@@ -236,6 +244,7 @@ data class TetrisUiState(
     val level: Int = 1,
     val isPaused: Boolean = false,
     val isGameOver: Boolean = false,
+    val boosterRescueMode: Boolean = false,
     val clearingRows: Set<Int> = emptySet(),
     val clearStartNanos: Long = 0L,
     val lastClearBonusText: String? = null,
@@ -274,12 +283,13 @@ class TetrisViewModel(app: Application) : AndroidViewModel(app) {
             st.copy(
                 classicBestScore = prefs.getInt("best_score", 0),
                 classicCurrentScore = prefs.getInt("score", 0),
-                digLevel = prefs.getInt("dig_level", 1).coerceAtLeast(1)
+                menuDigLevel = prefs.getInt("dig_level", 1).coerceAtLeast(1)
             )
         }
     }
 
     fun selectMode(mode: TetrisMode) {
+        duelRng = null
         clearJob?.cancel()
         slowMoJob?.cancel()
         if (!restoreSession(mode)) {
@@ -380,6 +390,7 @@ class TetrisViewModel(app: Application) : AndroidViewModel(app) {
             classicBestScore = prefs.getInt("best_score", 0),
             classicCurrentScore = prefs.getInt("score", 0),
             digLevel = lvl,
+            menuDigLevel = lvl,
             goldCells = gold,
             isLevelCompleted = false,
             board = board,
@@ -390,7 +401,7 @@ class TetrisViewModel(app: Application) : AndroidViewModel(app) {
             score = 0,
             bestScore = prefs.getInt("dig_best_score", 0),
             lines = 0,
-            level = (1 + (lvl - 1) / 3).coerceAtMost(8),
+            level = CampaignDifficulty.brixDigSpeed(lvl),
             isPaused = false,
             isGameOver = false,
             clearingRows = emptySet(),
@@ -423,7 +434,7 @@ class TetrisViewModel(app: Application) : AndroidViewModel(app) {
             mode = TetrisMode.CLASSIC,
             classicBestScore = best,
             classicCurrentScore = 0,
-            digLevel = prefs.getInt("dig_level", 1).coerceAtLeast(1),
+            menuDigLevel = prefs.getInt("dig_level", 1).coerceAtLeast(1),
             goldCells = emptySet(),
             isLevelCompleted = false,
             board = List(TETRIS_CELLS) { null },
@@ -450,17 +461,26 @@ class TetrisViewModel(app: Application) : AndroidViewModel(app) {
     private fun generateCheeseBoard(level: Int): Pair<List<TileColor?>, Set<Int>> {
         val board = MutableList<TileColor?>(TETRIS_CELLS) { null }
         val gold = HashSet<Int>()
-        val cheeseRows = (5 + level).coerceIn(6, 11)
+        val cheeseRows = CampaignDifficulty.brixDigRows(level)
+        val channelWidth = CampaignDifficulty.brixDigChannel(level)
+        val channelStart = Random.nextInt(TETRIS_COLS - channelWidth + 1)
         val startRow = TETRIS_ROWS - cheeseRows
         val stonePalette = listOf(TileColor.COCOA, TileColor.INDIGO, TileColor.CLAY, TileColor.POWDER_BLUE)
         var lastHole = -1
         for (r in startRow until TETRIS_ROWS) {
-            var hole1 = Random.nextInt(TETRIS_COLS)
-            if (hole1 == lastHole) hole1 = (hole1 + 2) % TETRIS_COLS
-            lastHole = hole1
-            val hole2 = if (Random.nextFloat() < 0.45f) (hole1 + Random.nextInt(2, TETRIS_COLS - 1)) % TETRIS_COLS else -1
+            val holeStart = if (channelWidth > 1) {
+                val shift = if (level <= 8) 0 else (r - startRow) / 2
+                (channelStart + shift).coerceAtMost(TETRIS_COLS - channelWidth)
+            } else {
+                val col = Random.nextInt(TETRIS_COLS)
+                if (col == lastHole) (col + 2) % TETRIS_COLS else col
+            }
+            lastHole = holeStart
+            val extraHole = if (channelWidth == 1 && Random.nextFloat() < .45f) {
+                (holeStart + Random.nextInt(2, TETRIS_COLS - 1)) % TETRIS_COLS
+            } else -1
             for (c in 0 until TETRIS_COLS) {
-                if (c == hole1 || c == hole2) continue
+                if (c in holeStart until holeStart + channelWidth || c == extraHole) continue
                 board[r * TETRIS_COLS + c] = stonePalette[(r + c) % stonePalette.size]
             }
             // Place sparkling gold nuggets in the bottom 3 rows!
@@ -475,6 +495,17 @@ class TetrisViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         return board to gold
+    }
+
+    fun dismissGameOverForBooster() {
+        _uiState.update {
+            it.copy(
+                isGameOver = false,
+                isPaused = false,
+                boosterRescueMode = true,
+                statusBanner = t("⚡ Выбери бустер, чтобы продолжить!", "⚡ Pick a booster to keep playing!")
+            )
+        }
     }
 
     fun togglePause() {
@@ -514,9 +545,9 @@ class TetrisViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         val useFree = cur.burnRowsCount > 0
-        if (!useFree && !hubVm.trySpendStars(160)) {
+        if (!useFree && !hubVm.trySpendStars(StarEconomy.CONTROL)) {
             hubVm.playBlockedBump()
-            showTempBanner(t("Подкопим? Нужно 160 ⭐", "Let’s save up! Need 160 ⭐"))
+            showTempBanner(t("Подкопим? Нужно ${StarEconomy.CONTROL} ⭐", "Let’s save up! Need ${StarEconomy.CONTROL} ⭐"))
             return
         }
         hubVm.playVictoryChime()
@@ -529,6 +560,7 @@ class TetrisViewModel(app: Application) : AndroidViewModel(app) {
                 bestScore = maxOf(st.bestScore, nextScore),
                 burnRowsCount = if (useFree) st.burnRowsCount - 1 else st.burnRowsCount,
                 clearingRows = nonEmptyRows,
+                boosterRescueMode = false,
                 clearStartNanos = System.nanoTime(),
                 lastClearBonusText = "+$bonus",
                 lastClearPopupRow = nonEmptyRows.minOrNull() ?: (TETRIS_ROWS - 2),
@@ -555,7 +587,7 @@ class TetrisViewModel(app: Application) : AndroidViewModel(app) {
                 writeRow--
             }
             val digWon = stNow.mode == TetrisMode.DIG_GOLD && nextGold.isEmpty()
-            if (digWon) { hubVm.playVictoryChime(); hubVm.addStars(50) }
+            if (digWon) { hubVm.playVictoryChime(); hubVm.addStars(StarEconomy.TETRIS_DIG) }
             _uiState.update { it.copy(board = collapsed, goldCells = nextGold, isLevelCompleted = digWon, clearingRows = emptySet()) }
             saveSession()
             delay(1400L)
@@ -567,9 +599,9 @@ class TetrisViewModel(app: Application) : AndroidViewModel(app) {
         val cur = _uiState.value
         if (cur.isPaused || cur.isGameOver || cur.slowMoSecondsLeft > 0) return
         val useFree = cur.slowMoCount > 0
-        if (!useFree && !hubVm.trySpendStars(120)) {
+        if (!useFree && !hubVm.trySpendStars(StarEconomy.UTILITY)) {
             hubVm.playBlockedBump()
-            showTempBanner(t("Подкопим? Нужно 120 ⭐", "Let’s save up! Need 120 ⭐"))
+            showTempBanner(t("Подкопим? Нужно ${StarEconomy.UTILITY} ⭐", "Let’s save up! Need ${StarEconomy.UTILITY} ⭐"))
             return
         }
         hubVm.playClearPop()
@@ -604,9 +636,9 @@ class TetrisViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         val useFree = cur.iBarCount > 0
-        if (!useFree && !hubVm.trySpendStars(140)) {
+        if (!useFree && !hubVm.trySpendStars(StarEconomy.TACTICAL)) {
             hubVm.playBlockedBump()
-            showTempBanner(t("Подкопим? Нужно 140 ⭐", "Let’s save up! Need 140 ⭐"))
+            showTempBanner(t("Подкопим? Нужно ${StarEconomy.TACTICAL} ⭐", "Let’s save up! Need ${StarEconomy.TACTICAL} ⭐"))
             return
         }
         hubVm.playClearPop()
@@ -614,14 +646,15 @@ class TetrisViewModel(app: Application) : AndroidViewModel(app) {
             st.copy(
                 active = candidate,
                 iBarCount = if (useFree) st.iBarCount - 1 else st.iBarCount,
+                boosterRescueMode = false,
                 pieceSpawnId = st.pieceSpawnId + 1,
-                statusBanner = t("🧱 Лови палку I!", "🧱 Catch! An I-piece!")
+                statusBanner = t("🧱 Лови фигуру I!", "🧱 Catch! An I-piece!")
             )
         }
         saveSession()
         viewModelScope.launch {
             delay(1500L)
-            _uiState.update { st -> if (st.statusBanner == t("🧱 Лови палку I!", "🧱 Catch! An I-piece!")) st.copy(statusBanner = null) else st }
+            _uiState.update { st -> if (st.statusBanner == t("🧱 Лови фигуру I!", "🧱 Catch! An I-piece!")) st.copy(statusBanner = null) else st }
         }
     }
 
@@ -775,7 +808,8 @@ class TetrisViewModel(app: Application) : AndroidViewModel(app) {
         // Play crisp 220ms line-clear flash before collapsing rows
         if (fullRows.size >= 4) hubVm.playVictoryChime() else hubVm.playClearPop()
         val count = fullRows.size
-        hubVm.addStars(if (count >= 4) 60 else count * 10)
+        hubVm.foxPraise.offer(FoxMoves.rows(count))
+        hubVm.addStars(if (count >= 4) 12 else count * 2)
         if (duelRng != null && count >= 2) hubVm.duelManager.sendAttack(if (count >= 4) 4 else count - 1)
         val lineBonus = when (count) {
             1 -> 100
@@ -825,7 +859,7 @@ class TetrisViewModel(app: Application) : AndroidViewModel(app) {
             val digWon = stBefore.mode == TetrisMode.DIG_GOLD && nextGold.isEmpty()
             if (digWon) {
                 hubVm.playVictoryChime()
-                hubVm.addStars(50)
+                hubVm.addStars(StarEconomy.TETRIS_DIG)
                 _uiState.update { st ->
                     st.copy(
                         board = collapsed,
@@ -853,7 +887,8 @@ class TetrisViewModel(app: Application) : AndroidViewModel(app) {
         val spawned = spawnPiece(cur.nextType)
         val upcoming = nextFromBag()
         val totalLines = cur.lines + clearedCount
-        val nextLevel = (totalLines / 10) + 1
+        val lineLevel = totalLines / 10 + 1
+        val nextLevel = if (cur.mode == TetrisMode.DIG_GOLD) maxOf(lineLevel, cur.level) else lineLevel
         val gameOver = !canFit(spawned, board)
         if (gameOver) hubVm.playDeadlock()
 
@@ -885,6 +920,7 @@ class TetrisViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun saveSession() {
+        if (duelRng != null) return
         val st = _uiState.value
         val pfx = st.mode.prefPrefix
         val boardStr = st.board.joinToString(",") { it?.ordinal?.toString() ?: "-" }
@@ -900,14 +936,16 @@ class TetrisViewModel(app: Application) : AndroidViewModel(app) {
             .putInt("${pfx}score", st.score)
             .putInt("${pfx}best_score", st.bestScore)
             .putInt("${pfx}lines", st.lines)
-            .putInt("${pfx}level", st.level)
             .putBoolean("${pfx}game_over", st.isGameOver)
             .putInt("b_burn", st.burnRowsCount)
             .putInt("b_slow", st.slowMoCount)
             .putInt("b_ibar", st.iBarCount)
         if (st.mode == TetrisMode.DIG_GOLD) {
+            editor.putInt("dig_speed_level", st.level)
             editor.putInt("dig_level", if (st.isLevelCompleted) st.digLevel + 1 else st.digLevel)
             editor.putString("dig_gold", if (st.isLevelCompleted) "" else st.goldCells.joinToString(","))
+        } else {
+            editor.putInt("${pfx}level", st.level)
         }
         editor.apply()
         refreshMenuStats()
@@ -944,7 +982,12 @@ class TetrisViewModel(app: Application) : AndroidViewModel(app) {
             val score = prefs.getInt("${pfx}score", 0)
             val best = prefs.getInt("${pfx}best_score", score).coerceAtLeast(score)
             val lines = prefs.getInt("${pfx}lines", 0)
-            val level = prefs.getInt("${pfx}level", 1).coerceAtLeast(1)
+            val level = if (mode == TetrisMode.DIG_GOLD) {
+                val legacySpeed = maxOf(CampaignDifficulty.brixDigSpeed(digLvl), lines / 10 + 1)
+                prefs.getInt("dig_speed_level", legacySpeed).coerceAtLeast(1)
+            } else {
+                prefs.getInt("${pfx}level", 1).coerceAtLeast(1)
+            }
             val gameOver = prefs.getBoolean("${pfx}game_over", false)
 
             val restoredActive = ActiveTetromino(activeType, activeRot, activeX, activeY)
@@ -956,6 +999,7 @@ class TetrisViewModel(app: Application) : AndroidViewModel(app) {
                 classicBestScore = prefs.getInt("best_score", 0),
                 classicCurrentScore = prefs.getInt("score", 0),
                 digLevel = digLvl,
+                menuDigLevel = digLvl,
                 goldCells = gold,
                 isLevelCompleted = false,
                 board = board,
@@ -1039,9 +1083,9 @@ fun TetrisGameHost(
             ),
             challengeMode = StudioModeCardSpec(
                 title = tr("Раскопки", "Gold Dig"),
-                badge = tr("УРОВНИ +50 ⭐", "LEVELS +50 ⭐"),
+                badge = tr("УРОВНИ +${StarEconomy.TETRIS_DIG} ⭐", "LEVELS +${StarEconomy.TETRIS_DIG} ⭐"),
                 subtitle = tr("Пробейся через «сыр» внизу стакана и сожги все золотые блоки на дне!", "Dig through the cheese rows and clear all golden blocks at the bottom!"),
-                statusText = tr("Уровень ${state.digLevel}", "Level ${state.digLevel}"),
+                statusText = tr("Уровень ${state.menuDigLevel}", "Level ${state.menuDigLevel}"),
                 icon = ChillIconType.GEM,
                 isChallenge = true,
                 onClick = {
@@ -1064,8 +1108,17 @@ fun TetrisGameHost(
         }
     }
 
+    var showBackMenu by rememberSaveable { mutableStateOf(false) }
     BackHandler(enabled = true) {
-        if (isDuel) { onExitToHub() } else { vm.pauseAndSave(); inModeMenu = true }
+        when {
+            isDuel -> onExitToHub()
+            showSettings -> showSettings = false
+            showAbout -> showAbout = false
+            showTutorial -> showTutorial = false
+            showBackMenu -> showBackMenu = false
+            !state.isGameOver && !state.isLevelCompleted -> showBackMenu = true
+            else -> { vm.pauseAndSave(); inModeMenu = true }
+        }
     }
 
     val latestVm by rememberUpdatedState(vm)
@@ -1073,8 +1126,9 @@ fun TetrisGameHost(
     val latestState by rememberUpdatedState(state)
 
     // Energy-friendly gravity timer: runs ONLY while actively playing
-    val canTick = !state.isPaused && !state.isGameOver && !state.isLevelCompleted && !state.isClearing &&
-        !showSettings && !showAbout && !showTutorial
+    val coveredByStarPanel = !isDuel && com.chill.box.core.LocalStarPanelVisible.current
+    val canTick = !coveredByStarPanel && !state.isPaused && !state.isGameOver && !state.boosterRescueMode && !state.isLevelCompleted && !state.isClearing &&
+        !showSettings && !showAbout && !showTutorial && !showBackMenu
     val isSlowMo = state.slowMoSecondsLeft > 0
     LaunchedEffect(canTick, state.level, isSlowMo) {
         if (!canTick) return@LaunchedEffect
@@ -1155,19 +1209,10 @@ fun TetrisGameHost(
             modifier = mod,
             contentAlignment = Alignment.Center
         ) {
-            val clearBloom = if (state.lastClearPopupNanos > 0L && palette.useShaders) {
-                val start = state.lastClearPopupNanos
-                remember(start) {
-                    androidx.compose.runtime.derivedStateOf {
-                        val p = ((frameTimeNanos - start) / 420_000_000f).coerceIn(0f, 1f)
-                        (1f - p) * (1f - p)
-                    }
-                }.value
-            } else 0f
             Canvas(
                 modifier = Modifier
                     .fillMaxSize()
-                    .studioComboBloomShader(enabled = palette.useShaders, intensity = clearBloom)
+                    .studioComboBloomShader(palette.useShaders, state.lastClearPopupNanos) { frameTimeNanos }
                     .pointerInput(Unit) {
                         val tapSlopPx = 14.dp.toPx()
                         val hardDropMinPx = 68.dp.toPx()
@@ -1481,17 +1526,17 @@ fun TetrisGameHost(
             val ttBoosters = listOf(
                 StudioBoosterSpec(
                     icon = ChillIconType.LINE_ZAP,
-                    title = tr("Сжечь низ", "Burn Low"),
+                    title = tr("Нижние ряды", "Clear bottom rows"),
                     count = state.burnRowsCount,
-                    price = 160,
+                    price = StarEconomy.CONTROL,
                     enabled = !state.isPaused && !state.isGameOver && !state.isClearing,
                     onClick = { vm.burnBottomRowsBooster(hubVm) }
                 ),
                 StudioBoosterSpec(
                     icon = ChillIconType.SNOWFLAKE,
-                    title = tr("Замедлить", "Slow-Mo"),
+                    title = tr("Медленное падение", "Slow fall"),
                     count = state.slowMoCount,
-                    price = 120,
+                    price = StarEconomy.UTILITY,
                     active = state.slowMoSecondsLeft > 0,
                     enabled = !state.isPaused && !state.isGameOver && state.slowMoSecondsLeft == 0,
                     badgeOverride = if (state.slowMoSecondsLeft > 0) "${state.slowMoSecondsLeft}s" else null,
@@ -1499,9 +1544,9 @@ fun TetrisGameHost(
                 ),
                 StudioBoosterSpec(
                     icon = ChillIconType.TETRIS_BRICK,
-                    title = tr("Палка I", "I-Bar"),
+                    title = tr("Фигура I", "I-piece"),
                     count = state.iBarCount,
-                    price = 140,
+                    price = StarEconomy.TACTICAL,
                     enabled = !state.isPaused && !state.isGameOver && !state.isClearing && state.active.type != TetrominoType.I,
                     onClick = { vm.swapToIBarBooster(hubVm) }
                 )
@@ -1853,6 +1898,13 @@ fun TetrisGameHost(
                 }
             }
 
+            if (hubSettings.isMascotWidgetVisible && !showSettings && !showAbout && !showTutorial &&
+                (!isDuel || duelState.phase == DuelPhase.PLAYING) &&
+                !state.isLevelCompleted && !state.isGameOver && !state.isPaused
+            ) {
+                GameFoxy(hubVm, HubGame.TETRIS)
+            }
+
             VictoryConfettiOverlay(active = state.isLevelCompleted)
             if (state.isLevelCompleted && !isDuel) {
                 AlertDialog(
@@ -1864,7 +1916,7 @@ fun TetrisGameHost(
                     textContentColor = palette.textPrimary,
                     shape = palette.shape(28.dp),
                     title = { MascotDialogTitle(pose = MascotPose.NEXT_LEVEL, title = tr("Уровень ${state.digLevel} позади!", "Level ${state.digLevel} cleared!"), subtitle = tr("Золото наше!", "We struck gold!"), mascotSize = 78.dp) },
-                    text = { Text(tr("Все золотые блоки у нас! Я пересчитал дважды. В копилку +50 ⭐.", "That’s every gold block! I counted twice. +50 ⭐ in the bank."), fontSize = 16.sp) },
+                    text = { Text(tr("Все золотые блоки у нас! Я пересчитал дважды. В копилку +${StarEconomy.TETRIS_DIG} ⭐.", "That’s every gold block! I counted twice. +${StarEconomy.TETRIS_DIG} ⭐ in the bank."), fontSize = 16.sp) },
                     confirmButton = {
                         TactilePrimaryButton(
                             text = tr("Уровень ${state.digLevel + 1}", "Level ${state.digLevel + 1}"),
@@ -1876,29 +1928,32 @@ fun TetrisGameHost(
             }
 
             if (state.isGameOver && !isDuel) {
-                AlertDialog(
-                    onDismissRequest = {},
-                    properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
-                    modifier = TabletDialogModifier(),
-                    containerColor = palette.surface,
-                    titleContentColor = palette.textPrimary,
-                    textContentColor = palette.textPrimary,
-                    shape = palette.shape(28.dp),
-                    title = { MascotDialogTitle(pose = MascotPose.TRY_AGAIN, title = DEADLOCK_TITLE, subtitle = tr("Классно поиграли!", "That was a good run!"), mascotSize = 76.dp) },
-                    text = {
-                        Text(
-                            text = tr("$DEADLOCK_MESSAGE\n\nСчёт: ${state.score} • Рекорд: ${state.bestScore} • Линии: ${state.lines}.", "$DEADLOCK_MESSAGE\n\nScore: ${state.score} • Best: ${state.bestScore} • Lines: ${state.lines}."),
-                            fontSize = 16.sp,
-                            lineHeight = 22.sp
-                        )
+                GameDeadlockDialog(
+                    title = DEADLOCK_TITLE,
+                    subtitle = tr("Классно поиграли!", "That was a good run!"),
+                    message = tr(
+                        "Счёт: ${state.score} • Рекорд: ${state.bestScore} • Линии: ${state.lines}.\nМожно вернуться и выбрать бустер, начать заново или выйти из игры.",
+                        "Score: ${state.score} • Best: ${state.bestScore} • Lines: ${state.lines}.\nReturn to pick a booster, restart, or exit the game."
+                    ),
+                    onUseBooster = vm::dismissGameOverForBooster,
+                    onRestart = { vm.startNewGame() },
+                    onExitGame = { vm.pauseAndSave(); inModeMenu = true }
+                )
+            }
+
+            if (showBackMenu && !isDuel) {
+                GameBackMenuDialog(
+                    gameTitle = state.mode.title,
+                    onRestart = {
+                        showBackMenu = false
+                        vm.startNewGame()
                     },
-                    confirmButton = {
-                        TactilePrimaryButton(
-                            text = tr("Новая игра", "New Game"),
-                            onClick = { vm.startNewGame() },
-                            modifier = Modifier.widthIn(min = 140.dp)
-                        )
-                    }
+                    onExitGame = {
+                        showBackMenu = false
+                        vm.pauseAndSave()
+                        inModeMenu = true
+                    },
+                    onDismiss = { showBackMenu = false }
                 )
             }
 
@@ -2188,11 +2243,11 @@ private fun DrawScope.drawTetrisCell(
     alpha: Float,
     highlight: Boolean
 ) {
-    drawStyledArcadeBlock(
+    drawGameTile(
         x = x,
         y = y,
-        size = size,
-        color = color,
+        side = size,
+        style = palette.tileStyle(color),
         palette = palette,
         alpha = alpha,
         highlight = highlight

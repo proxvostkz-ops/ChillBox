@@ -32,6 +32,13 @@
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
         android:theme="@style/Theme.ChillBox">
+        <provider android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.towncards" android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/town_files" />
+        </provider>
+        <activity android:name=".core.AuthorSupportActivity" android:exported="false" />
         <activity
             android:name=".MainActivity"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize"

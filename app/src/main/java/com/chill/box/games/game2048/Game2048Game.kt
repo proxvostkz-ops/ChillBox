@@ -1,5 +1,7 @@
 package com.chill.box.games.game2048
 
+import com.chill.box.core.StarEconomy
+
 import android.app.Application
 import android.content.Context
 import android.graphics.Paint
@@ -55,8 +57,14 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.chill.box.core.AppPalette
 import com.chill.box.core.ChillMotion
 import com.chill.box.core.DEADLOCK_TITLE
-import com.chill.box.core.DEADLOCK_MESSAGE
+import com.chill.box.core.UniformDialogButtonTone
+import com.chill.box.core.UniformDialogButton
+import com.chill.box.core.GameDeadlockDialog
+import com.chill.box.core.GameBackMenuDialog
 import com.chill.box.core.GameTutorialDialog
+import com.chill.box.core.DuelPhase
+import com.chill.box.core.FoxMoves
+import com.chill.box.core.GameFoxy
 import com.chill.box.core.HubGame
 import com.chill.box.core.HubSettingsViewModel
 import com.chill.box.core.LocalAppPalette
@@ -79,7 +87,6 @@ import com.chill.box.core.TabletDualStatCard
 import com.chill.box.core.TabletSidebarPanel
 import com.chill.box.core.TabletStatusBox
 import com.chill.box.core.TactileBackground
-import com.chill.box.core.TactilePrimaryButton
 import com.chill.box.core.TactileSecondaryButton
 import com.chill.box.core.DuelOpponentHudBar
 import com.chill.box.core.TileVisualStyle
@@ -89,7 +96,7 @@ import com.chill.box.core.computeWindowLayout
 import com.chill.box.core.drawShockwaveBurst
 import com.chill.box.core.drawFloatingScorePopup
 import com.chill.box.core.VictoryConfettiOverlay
-import com.chill.box.core.drawStyledArcadeBlock
+import com.chill.box.core.drawGameTile
 import com.chill.box.core.drawStyledBoardFrame
 import com.chill.box.core.drawStyledWell
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -191,6 +198,7 @@ class Game2048ViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun selectMode(mode: Game2048Mode) {
+        duelRng = null
         undoStack.clear()
         if (!restoreSession(mode)) {
             startNewGame(mode)
@@ -289,6 +297,16 @@ class Game2048ViewModel(app: Application) : AndroidViewModel(app) {
         saveSession()
     }
 
+    fun dismissGameOverForBooster() {
+        _uiState.update {
+            it.copy(
+                isGameOver = false,
+                isTrueDeadlock = false,
+                statusBanner = t("⚡ Выбери бустер снизу!", "⚡ Pick a booster below!")
+            )
+        }
+    }
+
     fun continueAfter2048() {
         _uiState.update { it.copy(showWinDialog = false) }
     }
@@ -312,9 +330,9 @@ class Game2048ViewModel(app: Application) : AndroidViewModel(app) {
                     return
                 }
                 val useFree = cur.sweepCount > 0
-                if (!useFree && !hubVm.trySpendStars(160)) {
+                if (!useFree && !hubVm.trySpendStars(StarEconomy.CONTROL)) {
                     hubVm.playBlockedBump()
-                    _uiState.update { it.copy(statusBanner = t("Подкопим? Нужно 160 ⭐", "Let’s save up! Need 160 ⭐")) }
+                    _uiState.update { it.copy(statusBanner = t("Подкопим? Нужно ${StarEconomy.CONTROL} ⭐", "Let’s save up! Need ${StarEconomy.CONTROL} ⭐")) }
                     return
                 }
                 undoStack.addLast(Undo2048(cur.grid, cur.score))
@@ -341,23 +359,23 @@ class Game2048ViewModel(app: Application) : AndroidViewModel(app) {
             Game2048Booster.REMOVE_TILE -> {
                 if (cur.activeBooster == Game2048Booster.REMOVE_TILE) {
                     _uiState.update { it.copy(activeBooster = null, statusBanner = null) }
-                } else if (cur.removeCount > 0 || hubVm.stars.value >= 140) {
+                } else if (cur.removeCount > 0 || hubVm.stars.value >= StarEconomy.TACTICAL) {
                     hubVm.playButtonClick()
                     _uiState.update { it.copy(activeBooster = Game2048Booster.REMOVE_TILE, isGameOver = false) }
                 } else {
                     hubVm.playBlockedBump()
-                    _uiState.update { it.copy(statusBanner = t("Подкопим? Нужно 140 ⭐", "Let’s save up! Need 140 ⭐")) }
+                    _uiState.update { it.copy(statusBanner = t("Подкопим? Нужно ${StarEconomy.TACTICAL} ⭐", "Let’s save up! Need ${StarEconomy.TACTICAL} ⭐")) }
                 }
             }
             Game2048Booster.DOUBLE_TILE -> {
                 if (cur.activeBooster == Game2048Booster.DOUBLE_TILE) {
                     _uiState.update { it.copy(activeBooster = null, statusBanner = null) }
-                } else if (cur.doubleCount > 0 || hubVm.stars.value >= 220) {
+                } else if (cur.doubleCount > 0 || hubVm.stars.value >= StarEconomy.POWER) {
                     hubVm.playButtonClick()
                     _uiState.update { it.copy(activeBooster = Game2048Booster.DOUBLE_TILE, isGameOver = false) }
                 } else {
                     hubVm.playBlockedBump()
-                    _uiState.update { it.copy(statusBanner = t("Подкопим? Нужно 220 ⭐", "Let’s save up! Need 220 ⭐")) }
+                    _uiState.update { it.copy(statusBanner = t("Подкопим? Нужно ${StarEconomy.POWER} ⭐", "Let’s save up! Need ${StarEconomy.POWER} ⭐")) }
                 }
             }
         }
@@ -378,9 +396,9 @@ class Game2048ViewModel(app: Application) : AndroidViewModel(app) {
                 return
             }
             val useFree = cur.removeCount > 0
-            if (!useFree && !hubVm.trySpendStars(140)) {
+            if (!useFree && !hubVm.trySpendStars(StarEconomy.TACTICAL)) {
                 hubVm.playBlockedBump()
-                _uiState.update { it.copy(activeBooster = null, statusBanner = t("Подкопим? Нужно 140 ⭐", "Let’s save up! Need 140 ⭐")) }
+                _uiState.update { it.copy(activeBooster = null, statusBanner = t("Подкопим? Нужно ${StarEconomy.TACTICAL} ⭐", "Let’s save up! Need ${StarEconomy.TACTICAL} ⭐")) }
                 return
             }
             undoStack.addLast(Undo2048(cur.grid, cur.score))
@@ -404,9 +422,9 @@ class Game2048ViewModel(app: Application) : AndroidViewModel(app) {
         } else if (armed == Game2048Booster.DOUBLE_TILE) {
             val doubled = nextStepValue(v, cur.mode)
             val useFree = cur.doubleCount > 0
-            if (!useFree && !hubVm.trySpendStars(220)) {
+            if (!useFree && !hubVm.trySpendStars(StarEconomy.POWER)) {
                 hubVm.playBlockedBump()
-                _uiState.update { it.copy(activeBooster = null, statusBanner = t("Подкопим? Нужно 220 ⭐", "Let’s save up! Need 220 ⭐")) }
+                _uiState.update { it.copy(activeBooster = null, statusBanner = t("Подкопим? Нужно ${StarEconomy.POWER} ⭐", "Let’s save up! Need ${StarEconomy.POWER} ⭐")) }
                 return
             }
             undoStack.addLast(Undo2048(cur.grid, cur.score))
@@ -522,10 +540,13 @@ class Game2048ViewModel(app: Application) : AndroidViewModel(app) {
         val newBest = maxOf(cur.bestScore, newScore)
         val maxMerge = pops.filter { it.isMerge }.maxOfOrNull { it.value } ?: 0
         if (duelRng != null && maxMerge >= 128) hubVm.duelManager.sendAttack(1)
-        if (maxMerge >= 2048) hubVm.addStars(100) else if (maxMerge >= 256) hubVm.addStars(20) else if (maxMerge >= 32) hubVm.addStars(5)
+        if (maxMerge >= 2048) hubVm.addStars(24) else if (maxMerge >= 256) hubVm.addStars(5) else if (maxMerge >= 64) hubVm.addStars(1)
         val justWon = !cur.reached2048 && next.any { it >= cur.mode.winTarget }
         val gameOver = !hasAnyMove(next, cur.mode)
         val trueDeadlock = gameOver && !canOneStepUndoHelp(cur.grid, cur.mode)
+        if (!justWon && !gameOver) {
+            hubVm.foxPraise.offer(FoxMoves.numbers(mergedCount, maxMerge, cur.mode == Game2048Mode.FIBONACCI))
+        }
 
         when {
             justWon -> hubVm.playVictoryChime()
@@ -624,6 +645,7 @@ class Game2048ViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun saveSession() {
+        if (duelRng != null) return
         val st = _uiState.value
         if (st.grid.all { it == 0 }) return
         val pfx = st.mode.prefPrefix
@@ -896,8 +918,17 @@ fun Game2048Host(
         }
     }
 
+    var showBackMenu by rememberSaveable { mutableStateOf(false) }
     BackHandler(enabled = true) {
-        if (isDuel) { onExitToHub() } else { vm.saveSession(); inModeMenu = true }
+        when {
+            isDuel -> onExitToHub()
+            showSettings -> showSettings = false
+            showAbout -> showAbout = false
+            showTutorial -> showTutorial = false
+            showBackMenu -> showBackMenu = false
+            !state.isGameOver && !state.showWinDialog -> showBackMenu = true
+            else -> { vm.saveSession(); inModeMenu = true }
+        }
     }
 
     val latestVm by rememberUpdatedState(vm)
@@ -912,25 +943,25 @@ fun Game2048Host(
             val g2Boosters = listOf(
                 StudioBoosterSpec(
                     icon = ChillIconType.HAMMER,
-                    title = tr("Убрать", "Remove"),
+                    title = tr("Убрать плитку", "Remove tile"),
                     count = state.removeCount,
-                    price = 140,
+                    price = StarEconomy.TACTICAL,
                     active = state.activeBooster == Game2048Booster.REMOVE_TILE,
                     onClick = { vm.onBoosterClicked(Game2048Booster.REMOVE_TILE, hubVm) }
                 ),
                 StudioBoosterSpec(
                     icon = ChillIconType.DOUBLE_UP,
-                    title = if (state.mode == Game2048Mode.FIBONACCI) tr("+1 Шаг", "+1 Step") else tr("×2 Плитка", "×2 Tile"),
+                    title = if (state.mode == Game2048Mode.FIBONACCI) tr("Следующее число", "Next number") else tr("Число ×2", "Double tile"),
                     count = state.doubleCount,
-                    price = 220,
+                    price = StarEconomy.POWER,
                     active = state.activeBooster == Game2048Booster.DOUBLE_TILE,
                     onClick = { vm.onBoosterClicked(Game2048Booster.DOUBLE_TILE, hubVm) }
                 ),
                 StudioBoosterSpec(
                     icon = ChillIconType.BROOM,
-                    title = if (state.mode == Game2048Mode.FIBONACCI) tr("Убрать 1/2", "Sweep 1/2") else tr("Убрать 2/4", "Sweep 2/4"),
+                    title = if (state.mode == Game2048Mode.FIBONACCI) tr("Убрать 1 и 2", "Clear 1 & 2") else tr("Убрать 2 и 4", "Clear 2 & 4"),
                     count = state.sweepCount,
-                    price = 160,
+                    price = StarEconomy.CONTROL,
                     active = false,
                     onClick = { vm.onBoosterClicked(Game2048Booster.SWEEP_SMALL, hubVm) }
                 )
@@ -1024,14 +1055,6 @@ fun Game2048Host(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 TactileSecondaryButton(
-                                    text = tr("↩ Назад", "↩ Undo"),
-                                    enabled = state.canUndo,
-                                    fillWidth = true,
-                                    compact = true,
-                                    modifier = Modifier.weight(1f),
-                                    onClick = { vm.undo(hubVm) }
-                                )
-                                TactileSecondaryButton(
                                     text = tr("🔄 Новая", "🔄 New"),
                                     fillWidth = true,
                                     compact = true,
@@ -1058,9 +1081,6 @@ fun Game2048Host(
                             if (isDuel) { onExitToHub() } else { vm.saveSession(); inModeMenu = true }
                         },
                         onOpenSettings = { showSettings = true },
-                        actionIconLabel = "↩",
-                        actionEnabled = state.canUndo,
-                        onActionClick = { vm.undo(hubVm) },
                         modifier = Modifier.widthIn(max = maxContentW)
                     )
 
@@ -1114,6 +1134,13 @@ fun Game2048Host(
                 }
             }
 
+            if (hubSettings.isMascotWidgetVisible && !showSettings && !showAbout && !showTutorial &&
+                (!isDuel || duelState.phase == DuelPhase.PLAYING) &&
+                !state.showWinDialog && !state.isGameOver
+            ) {
+                GameFoxy(hubVm, HubGame.GAME_2048)
+            }
+
             VictoryConfettiOverlay(active = state.showWinDialog)
             if (state.showWinDialog && !isDuel) {
                 AlertDialog(
@@ -1132,64 +1159,59 @@ fun Game2048Host(
                             mascotSize = 82.dp
                         )
                     },
-                    text = { Text(tr("Я уже сбился со счёта! Сыграем дальше? Интересно, какое число получится следующим.", "I’ve lost count! Want to keep going and see how high we can get?"), fontSize = 16.sp) },
-                    confirmButton = {
-                        TactilePrimaryButton(
-                            text = tr("Играть дальше", "Keep Playing"),
-                            onClick = vm::continueAfter2048,
-                            modifier = Modifier.widthIn(min = 148.dp)
-                        )
+                    text = {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text(
+                                tr("Я уже сбился со счёта! Сыграем дальше? Интересно, какое число получится следующим.", "I’ve lost count! Want to keep going and see how high we can get?"),
+                                fontSize = 15.sp,
+                                lineHeight = 21.sp
+                            )
+                            UniformDialogButton(
+                                text = tr("▶ Играть дальше", "▶ Keep Playing"),
+                                tone = UniformDialogButtonTone.PRIMARY,
+                                onClick = vm::continueAfter2048
+                            )
+                            UniformDialogButton(
+                                text = tr("🔄 Заново", "🔄 Restart"),
+                                tone = UniformDialogButtonTone.NEUTRAL,
+                                onClick = { vm.startNewGame() }
+                            )
+                        }
                     },
-                    dismissButton = {
-                        TactileSecondaryButton(
-                            text = tr("Заново", "Restart"),
-                            compact = true,
-                            onClick = { vm.startNewGame() }
-                        )
-                    }
+                    confirmButton = {}
                 )
             }
 
             if (state.isGameOver && !isDuel) {
-                val deadlock = state.isTrueDeadlock || !state.canUndo
-                AlertDialog(
-                    onDismissRequest = {},
-                    properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
-                    modifier = TabletDialogModifier(),
-                    containerColor = palette.surface,
-                    titleContentColor = palette.textPrimary,
-                    textContentColor = palette.textPrimary,
-                    shape = palette.shape(28.dp),
-                    title = { MascotDialogTitle(pose = MascotPose.TRY_AGAIN, title = if (deadlock) DEADLOCK_TITLE else tr("Пары закончились!", "No more pairs!"), subtitle = tr("Плитки притихли…", "Even the tiles need a break."), mascotSize = 76.dp) },
-                    text = {
-                        Text(
-                            text = if (deadlock) {
-                                tr("$DEADLOCK_MESSAGE\n\nСчёт: ${state.score} • Рекорд: ${state.bestScore}.", "$DEADLOCK_MESSAGE\n\nScore: ${state.score} • Best: ${state.bestScore}.")
-                            } else {
-                                tr("Счёт — ${state.score}. Рекорд — ${state.bestScore}.\nВернём ход и попробуем с другой стороны? Можно и начать заново.", "Score • ${state.score}   Best • ${state.bestScore}\nUndo and swipe another way? We can start fresh, too.")
-                            },
-                            fontSize = 16.sp,
-                            lineHeight = 22.sp
-                        )
+                GameDeadlockDialog(
+                    title = tr("Пары закончились!", "No more pairs!"),
+                    subtitle = tr("Плитки притихли…", "Even the tiles need a break."),
+                    message = tr(
+                        "Счёт — ${state.score} • Рекорд — ${state.bestScore}.\nМожно вернуться на поле и выбрать бустер, начать заново или выйти из игры.",
+                        "Score • ${state.score}   Best • ${state.bestScore}\nReturn to the board to pick a booster, restart, or exit the game."
+                    ),
+                    onUseBooster = vm::dismissGameOverForBooster,
+                    onRestart = { vm.startNewGame() },
+                    onExitGame = { vm.saveSession(); inModeMenu = true }
+                )
+            }
+
+            if (showBackMenu && !isDuel) {
+                GameBackMenuDialog(
+                    gameTitle = state.mode.title,
+                    onRestart = {
+                        showBackMenu = false
+                        vm.startNewGame()
                     },
-                    confirmButton = {
-                        TactilePrimaryButton(
-                            text = tr("Новая игра", "New Game"),
-                            onClick = { vm.startNewGame() },
-                            modifier = Modifier.widthIn(min = 140.dp)
-                        )
+                    onExitGame = {
+                        showBackMenu = false
+                        vm.saveSession()
+                        inModeMenu = true
                     },
-                    dismissButton = if (!deadlock) {
-                        {
-                            TactileSecondaryButton(
-                                text = tr("↩ Отменить", "↩ Undo"),
-                                compact = true,
-                                onClick = { vm.undo(hubVm) }
-                            )
-                        }
-                    } else {
-                        null
-                    }
+                    onDismiss = { showBackMenu = false }
                 )
             }
 
@@ -1265,12 +1287,13 @@ private fun Board2048(
     }
 
     // Finite VSYNC clock: runs at full 90/120 Hz ONLY during 285ms slide + merge/spawn pop!
+    val popsByCell = remember(state.popAnims) { state.popAnims.associateBy { it.idx } }
     val backgroundLayer = rememberBoardLayer(palette)
     val signalMotion = com.chill.box.core.LocalMotionSignal.current
     var frameTimeNanos by remember { mutableLongStateOf(System.nanoTime()) }
     LaunchedEffect(state.animStartNanos) {
         if (state.animStartNanos == 0L) return@LaunchedEffect
-        val endNanos = state.animStartNanos + 295_000_000L
+        val endNanos = state.animStartNanos + 305_000_000L
         while (true) {
             signalMotion()
             val now = withFrameNanos { vsync ->
@@ -1383,7 +1406,7 @@ private fun Board2048(
                 draw2048Tile(x, y, tileBaseSize, mv.value, palette, textPaint, alpha = 1f)
             }
         } else {
-            val popMap = if (inPopPhase) state.popAnims.associateBy { it.idx } else emptyMap()
+            val popMap = if (inPopPhase) popsByCell else emptyMap()
             val popStartOffsetNs = if (state.moveAnims.isNotEmpty()) slideDurNs * 0.78f else 0f
 
             for (idx in 0 until 16) {
@@ -1460,14 +1483,15 @@ private fun DrawScope.draw2048Tile(
     highlight: Boolean = false
 ) {
     val style = tileStyleFor2048(value, palette)
-    drawStyledArcadeBlock(
+    drawGameTile(
         x = x,
         y = y,
-        size = size,
+        side = size,
         style = style,
         palette = palette,
         alpha = alpha,
-        highlight = highlight
+        highlight = highlight,
+        showGlint = value >= 128
     )
     textPaint.color = style.textColor.copy(alpha = alpha).toArgb()
     val scaleFactor = when {

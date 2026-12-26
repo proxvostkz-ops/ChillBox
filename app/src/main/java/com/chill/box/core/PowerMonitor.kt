@@ -10,6 +10,7 @@ import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
 import android.view.Window
+import android.view.FrameMetrics
 import androidx.annotation.RequiresApi
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -39,6 +40,15 @@ internal class PowerMonitor(private val context: Context, private val window: Wi
     private var rates = emptyList<Float>()
     private var lastMotion = 0L
     private var boosting = false
+    private val budget = FrameBudget()
+    private var observing = false
+    private val frames = Window.OnFrameMetricsAvailableListener { _, metrics, _ ->
+        if (visible && observing && boosting && selected == PowerProfile.BALANCED &&
+            !saver && !hot && metrics.getMetric(FrameMetrics.FIRST_DRAW_FRAME) == 0L &&
+            budget.sample(metrics.getMetric(FrameMetrics.TOTAL_DURATION), SystemClock.uptimeMillis())) {
+            update()
+        }
+    }
     private val idle = object : Runnable {
         override fun run() {
             val left = lastMotion + 420L - SystemClock.uptimeMillis()
@@ -89,6 +99,11 @@ internal class PowerMonitor(private val context: Context, private val window: Wi
     fun stop() {
         if (!visible) return
         visible = false
+        if (observing) {
+            observing = false
+            runCatching { window.removeOnFrameMetricsAvailableListener(frames) }
+        }
+        budget.reset()
         context.unregisterReceiver(powerChanges)
         stopThermal?.invoke()
         stopThermal = null
@@ -99,12 +114,13 @@ internal class PowerMonitor(private val context: Context, private val window: Wi
     }
 
     fun select(profile: PowerProfile) {
+        if (profile != selected) budget.reset()
         selected = profile
         update()
     }
 
     fun motion() {
-        if (!visible || effective == PowerProfile.ECO) return
+        if (!visible || selected == PowerProfile.ECO || hot || saver) return
         lastMotion = SystemClock.uptimeMillis()
         if (!boosting) {
             boosting = true
@@ -114,7 +130,14 @@ internal class PowerMonitor(private val context: Context, private val window: Wi
     }
 
     private fun update() {
-        effective = selected.effective(saver, hot)
+        val monitor = visible && selected == PowerProfile.BALANCED && !saver && !hot
+        if (monitor && !observing) {
+            observing = runCatching { window.addOnFrameMetricsAvailableListener(frames, handler) }.isSuccess
+        } else if (!monitor && observing) {
+            observing = false
+            runCatching { window.removeOnFrameMetricsAvailableListener(frames) }
+        }
+        effective = if (monitor && budget.limited) PowerProfile.ECO else selected.effective(saver, hot)
         applyRate()
     }
 

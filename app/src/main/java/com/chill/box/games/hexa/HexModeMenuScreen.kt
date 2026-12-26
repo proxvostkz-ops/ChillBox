@@ -43,6 +43,7 @@ import com.chill.box.core.ChillVectorIcon
 import com.chill.box.core.splitIconAndLabel
 import com.chill.box.core.HubSettingsViewModel
 import com.chill.box.core.LocalAppPalette
+import com.chill.box.core.LocalOpenStarPanel
 import com.chill.box.core.LocalMenuAmbientHook
 import com.chill.box.core.SharedAboutDialog
 import com.chill.box.core.SharedHudPill
@@ -66,7 +67,6 @@ fun HexModeMenuScreen(
     val palette = LocalAppPalette.current
     var showSettings by rememberSaveable { mutableStateOf(false) }
     var showAbout by rememberSaveable { mutableStateOf(false) }
-    var showLeaderboard by rememberSaveable { mutableStateOf(false) }
 
     val menuAmbientHook = LocalMenuAmbientHook.current
     DisposableEffect(Unit) {
@@ -131,7 +131,7 @@ fun HexModeMenuScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    SharedHudPill {
+                    SharedHudPill(onClick = LocalOpenStarPanel.current) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             ChillVectorIcon(type = ChillIconType.STAR, size = 16.dp)
                             Spacer(modifier = Modifier.width(5.dp))
@@ -217,14 +217,15 @@ fun HexModeMenuScreen(
                             verticalArrangement = Arrangement.spacedBy(if (ultraCompactH) 8.dp else 12.dp),
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
+                            val lsCompact = ultraCompactH || hDp < 580f
                             ModeCard(
                                 icon = "🎯",
                                 title = tr("Классика", "Classic"),
-                                subtitle = tr("200 уникальных полей • 1000 очков на поле", "200 unique boards • 1000 pts per board"),
+                                subtitle = tr("${LevelRepository.TOTAL_LEVELS} уникальных полей • 1000 очков на поле", "${LevelRepository.TOTAL_LEVELS} unique boards • 1000 pts per board"),
                                 badgeText = classicStatus,
                                 accentColor = palette.accentSage,
                                 accentSoft = palette.accentSageSoft,
-                                compact = ultraCompactH,
+                                compact = lsCompact,
                                 onClick = { vm.openMode(HexGameMode.CLASSIC) }
                             )
                             ModeCard(
@@ -234,16 +235,19 @@ fun HexModeMenuScreen(
                                 badgeText = infinityStatus,
                                 accentColor = palette.accentBlue,
                                 accentSoft = palette.accentBlueSoft,
-                                compact = ultraCompactH,
+                                compact = lsCompact,
                                 onClick = { vm.openMode(HexGameMode.INFINITY) }
                             )
+                            val hexPremium = com.chill.box.core.LocalPremium.current
                             ModeCard(
                                 icon = "⚔️",
-                                title = tr("Дуэль 1 на 1", "2P Duel"),
-                                subtitle = tr("Гонка до 1000 очков на общем поле по Wi-Fi или Bluetooth", "Race to 1000 pts on the same board via Wi-Fi or Bluetooth"),
-                                badgeText = "WI-FI / BLUETOOTH",
+                                iconOverride = if (hexPremium) ChillIconType.NETWORK_PLAY else ChillIconType.DUEL_VS,
+                                title = tr("Сетевая игра", "Multiplayer"),
+                                subtitle = if (hexPremium) tr("Гонка до 1000 очков по Wi-Fi, Bluetooth или Онлайн", "Race to 1000 pts via Wi-Fi, Bluetooth, or Online") else tr("Гонка до 1000 очков по Wi-Fi или Bluetooth", "Race to 1000 pts via Wi-Fi or Bluetooth"),
+                                badgeText = if (hexPremium) tr("WI-FI • BT • ОНЛАЙН", "WI-FI • BT • ONLINE") else "WI-FI / BLUETOOTH",
                                 accentColor = palette.accentRose,
-                                accentSoft = palette.accentBlueSoft,
+                                accentSoft = palette.accentRose.copy(alpha = if (palette.isDarkSurface) 0.24f else 0.16f),
+                                accentBorder = true,
                                 compact = true,
                                 onClick = onOpenDuel
                             )
@@ -288,7 +292,7 @@ fun HexModeMenuScreen(
                         ModeCard(
                             icon = "🎯",
                             title = tr("Классика", "Classic"),
-                            subtitle = tr("200 уникальных полей на прохождение\n1000 очков для перехода дальше", "200 unique boards to beat\n1000 pts to unlock the next"),
+                            subtitle = tr("${LevelRepository.TOTAL_LEVELS} уникальных полей на прохождение\n1000 очков для перехода дальше", "${LevelRepository.TOTAL_LEVELS} unique boards to beat\n1000 pts to unlock the next"),
                             badgeText = classicStatus,
                             accentColor = palette.accentSage,
                             accentSoft = palette.accentSageSoft,
@@ -309,13 +313,16 @@ fun HexModeMenuScreen(
                             onClick = { vm.openMode(HexGameMode.INFINITY) }
                         )
                         Spacer(modifier = Modifier.height(if (compactH) 10.dp else 12.dp))
+                        val hexPremiumPortrait = com.chill.box.core.LocalPremium.current
                         ModeCard(
                             icon = "⚔️",
-                            title = tr("Дуэль 1 на 1", "2P Duel"),
-                            subtitle = tr("Гонка до 1000 очков по Wi-Fi или Bluetooth", "Race to 1000 pts via Wi-Fi or Bluetooth"),
-                            badgeText = "WI-FI / BLUETOOTH",
+                            iconOverride = if (hexPremiumPortrait) ChillIconType.NETWORK_PLAY else ChillIconType.DUEL_VS,
+                            title = tr("Сетевая игра", "Multiplayer"),
+                            subtitle = if (hexPremiumPortrait) tr("Гонка до 1000 очков по Wi-Fi, Bluetooth или Онлайн", "Race to 1000 pts via Wi-Fi, Bluetooth, or Online") else tr("Гонка до 1000 очков по Wi-Fi или Bluetooth", "Race to 1000 pts via Wi-Fi or Bluetooth"),
+                            badgeText = if (hexPremiumPortrait) tr("WI-FI • BT • ОНЛАЙН", "WI-FI • BT • ONLINE") else "WI-FI / BLUETOOTH",
                             accentColor = palette.accentRose,
-                            accentSoft = palette.accentBlueSoft,
+                            accentSoft = palette.accentRose.copy(alpha = if (palette.isDarkSurface) 0.24f else 0.16f),
+                            accentBorder = true,
                             compact = true,
                             onClick = onOpenDuel
                         )
@@ -330,12 +337,6 @@ fun HexModeMenuScreen(
                 settings = hubSettings,
                 maxSupportedRefreshHz = maxSupportedRefreshHz,
                 showRestartButton = false,
-                extraActionTitle = tr("🏆 Таблица рекордов", "🏆 Leaderboard"),
-                extraActionSubtitle = tr("Лучшие результаты в «Гекса-стопки • Классика»", "Top scores in Hexa Stacks Classic"),
-                onExtraAction = {
-                    showSettings = false
-                    showLeaderboard = true
-                },
                 onSoundChange = hubVm::setSoundEnabled,
                     onMusicChange = hubVm::setMusicEnabled,
                     musicTrackLabel = musicInfo.shortLabel,
@@ -361,13 +362,6 @@ fun HexModeMenuScreen(
             SharedAboutDialog(onDismiss = { showAbout = false })
         }
 
-        if (showLeaderboard) {
-            ClassicLeaderboardDialog(
-                records = state.classicRecords,
-                highlightedRecordId = state.highlightedRecordId,
-                onDismiss = { showLeaderboard = false }
-            )
-        }
     }
     }
 }
@@ -380,6 +374,8 @@ private fun ModeCard(
     badgeText: String,
     accentColor: Color,
     accentSoft: Color,
+    iconOverride: ChillIconType? = null,
+    accentBorder: Boolean = false,
     compact: Boolean = false,
     onClick: () -> Unit
 ) {
@@ -389,7 +385,7 @@ private fun ModeCard(
         faceTop = palette.surfaceTop,
         faceBottom = palette.surface,
         lipColor = if (palette.isHighContrast) accentColor else palette.surfaceLip,
-        borderColor = if (palette.isHighContrast) accentColor else palette.border,
+        borderColor = if (palette.isHighContrast || accentBorder) accentColor else palette.border,
         cornerDp = 24.dp,
         depthDp = 6.dp,
         contentPadding = PaddingValues(
@@ -413,10 +409,10 @@ private fun ModeCard(
                         ),
                     contentAlignment = Alignment.Center
                 ) {
-                    val (iconType, _) = remember(icon) { splitIconAndLabel(icon) }
-                    if (iconType != null) {
+                    val resolvedIcon = iconOverride ?: remember(icon) { splitIconAndLabel(icon).first }
+                    if (resolvedIcon != null) {
                         ChillVectorIcon(
-                            type = iconType,
+                            type = resolvedIcon,
                             size = if (compact) 26.dp else 30.dp,
                             tint = palette.textPrimary,
                             accent = accentColor

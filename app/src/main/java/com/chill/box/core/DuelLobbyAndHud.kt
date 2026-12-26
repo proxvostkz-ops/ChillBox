@@ -1,7 +1,10 @@
 package com.chill.box.core
 
 import android.bluetooth.BluetoothAdapter
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
+import android.widget.Toast
 import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
@@ -64,18 +67,21 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 fun DuelLobbyOverlay(
     hubVm: HubSettingsViewModel,
     initialGame: HubGame? = null,
+    onOpenPremium: () -> Unit = {},
     onClose: () -> Unit
 ) {
     val palette = LocalAppPalette.current
+    val isPremium = LocalPremium.current
     val settings by hubVm.settings.collectAsState()
     val duel by hubVm.duelState.collectAsState()
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
 
-    // Tab 0 = Find / Join Room (simultaneous Wi-Fi + Bluetooth), Tab 1 = Create / Host Room
+    // Tab 0 = Find / Join Room (Wi-Fi + Bluetooth), Tab 1 = Create / Host Room, Tab 2 = Online (Premium)
     var activeTab by rememberSaveable { mutableIntStateOf(0) }
     var roomNameDraft by rememberSaveable { mutableStateOf("") }
     var manualIpDraft by rememberSaveable { mutableStateOf("") }
+    var onlineCodeDraft by rememberSaveable { mutableStateOf("") }
     var showNameDialog by rememberSaveable { mutableStateOf(false) }
 
     val btPermLauncher = rememberLauncherForActivityResult(
@@ -183,13 +189,20 @@ fun DuelLobbyOverlay(
                 .fillMaxSize()
                 .safeDrawingPadding()
         ) {
-            val isTablet = minOf(maxWidth.value, maxHeight.value) >= 540f
-            val maxW = if (isTablet) 700.dp else 500.dp
+            val layoutInfo = computeWindowLayout(maxWidth.value, maxHeight.value)
+            val isTablet = layoutInfo.isTablet
+            val isWideLobby = isTablet || layoutInfo.isLandscapeSplit || maxWidth.value >= 600f
+            val isCompactH = layoutInfo.isCompactHeight
+            val maxW = if (isWideLobby) 860.dp else 500.dp
+            val gameGridCols = if (isWideLobby) 4 else 2
 
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(horizontal = if (isTablet) 24.dp else 14.dp, vertical = 10.dp),
+                    .padding(
+                        horizontal = if (isTablet) 24.dp else 14.dp,
+                        vertical = if (isCompactH) 6.dp else 10.dp
+                    ),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 // Top Bar
@@ -210,32 +223,54 @@ fun DuelLobbyOverlay(
                     }
 
                     Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(horizontal = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(7.dp)
+                        horizontalArrangement = Arrangement.Center
                     ) {
-                        ChillVectorIcon(type = ChillIconType.DUEL_VS, size = 22.dp, accent = palette.accentSage)
+                        ChillVectorIcon(
+                            type = if (isPremium) ChillIconType.NETWORK_PLAY else ChillIconType.DUEL_VS,
+                            size = 20.dp,
+                            accent = palette.accentSage
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = tr("Дуэль 1 на 1", "2P Duel Lobby"),
+                            text = tr("Сетевая игра", "Multiplayer"),
                             color = palette.textPrimary,
-                            fontSize = 18.sp,
+                            fontSize = 16.sp,
                             fontWeight = FontWeight.ExtraBold,
-                            maxLines = 1
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
 
-                    SharedHudPill(onClick = { showNameDialog = true }) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            ChillVectorIcon(type = ChillIconType.USER_EDIT, size = 16.dp)
+                    if (settings.isGoogleRegistered) {
+                        SharedHudPill(onClick = { showNameDialog = true }) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                ChillVectorIcon(type = ChillIconType.USER_EDIT, size = 16.dp)
+                                Text(
+                                    text = settings.effectivePlayerName,
+                                    color = palette.textPrimary,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    } else {
+                        // Nameless until registered with Google — no name editing allowed!
+                        SharedHudPill {
                             Text(
-                                text = settings.effectivePlayerName,
-                                color = palette.textPrimary,
+                                text = tr("Игрок", "Player"),
+                                color = palette.textSecondary,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                maxLines = 1
                             )
                         }
                     }
@@ -333,24 +368,37 @@ fun DuelLobbyOverlay(
                             }
                         }
 
-                        // Join vs Create Mode Tabs
+                        // Join (Wi-Fi/BT) vs Create vs Online (Premium) Tabs
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             DuelSegmentChip(
                                 icon = ChillIconType.SPARKLES,
-                                label = tr("Найти игру", "Find Room"),
+                                label = tr("Найти", "Find"),
                                 selected = activeTab == 0,
                                 modifier = Modifier.weight(1f),
                                 onClick = { activeTab = 0 }
                             )
                             DuelSegmentChip(
                                 icon = ChillIconType.PLAY,
-                                label = tr("Создать игру", "Create Room"),
+                                label = tr("Создать", "Create"),
                                 selected = activeTab == 1,
                                 modifier = Modifier.weight(1f),
                                 onClick = { activeTab = 1 }
+                            )
+                            DuelSegmentChip(
+                                icon = if (isPremium) ChillIconType.NETWORK_PLAY else ChillIconType.LOCK,
+                                label = tr("Онлайн", "Online"),
+                                selected = activeTab == 2 && isPremium,
+                                modifier = Modifier.weight(1f),
+                                onClick = {
+                                    if (isPremium) {
+                                        activeTab = 2
+                                    } else {
+                                        onOpenPremium()
+                                    }
+                                }
                             )
                         }
 
@@ -445,7 +493,7 @@ fun DuelLobbyOverlay(
                                                 value = manualIpDraft,
                                                 onValueChange = { if (it.length <= 24) manualIpDraft = it },
                                                 singleLine = true,
-                                                placeholder = { Text("192.168.1.10:45678", fontSize = 12.sp, color = palette.textSecondary) },
+                                                placeholder = { Text("192.168.1.10 (или :45679)", fontSize = 12.sp, color = palette.textSecondary) },
                                                 shape = palette.shape(14.dp),
                                                 colors = OutlinedTextFieldDefaults.colors(
                                                     focusedBorderColor = palette.accentSage,
@@ -469,7 +517,7 @@ fun DuelLobbyOverlay(
                                     }
                                 }
                             }
-                        } else {
+                        } else if (activeTab == 1) {
                             // --- CREATE / HOST ROOM ---
                             Volumetric3DSurface(
                                 modifier = Modifier.fillMaxWidth(),
@@ -494,24 +542,37 @@ fun DuelLobbyOverlay(
                                     )
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
                                         DuelSegmentChip(
                                             icon = ChillIconType.WIFI,
-                                            label = tr("Wi-Fi сеть", "Local Wi-Fi"),
+                                            label = "Wi-Fi",
                                             selected = duel.hostTransport == DuelTransport.WIFI,
                                             modifier = Modifier.weight(1f),
                                             onClick = { hubVm.duelManager.setHostTransport(DuelTransport.WIFI) }
                                         )
                                         DuelSegmentChip(
                                             icon = ChillIconType.BLUETOOTH,
-                                            label = "Bluetooth",
+                                            label = "BT",
                                             selected = duel.hostTransport == DuelTransport.BLUETOOTH,
                                             modifier = Modifier.weight(1f),
                                             onClick = {
                                                 hubVm.duelManager.setHostTransport(DuelTransport.BLUETOOTH)
                                                 if (!hubVm.duelManager.hasBluetoothPermissions()) {
                                                     btPermLauncher.launch(hubVm.duelManager.requiredBluetoothPermissions())
+                                                }
+                                            }
+                                        )
+                                        DuelSegmentChip(
+                                            icon = if (isPremium) ChillIconType.NETWORK_PLAY else ChillIconType.LOCK,
+                                            label = tr("Онлайн", "Online"),
+                                            selected = duel.hostTransport == DuelTransport.ONLINE && isPremium,
+                                            modifier = Modifier.weight(1f),
+                                            onClick = {
+                                                if (isPremium) {
+                                                    hubVm.duelManager.setHostTransport(DuelTransport.ONLINE)
+                                                } else {
+                                                    onOpenPremium()
                                                 }
                                             }
                                         )
@@ -554,7 +615,7 @@ fun DuelLobbyOverlay(
                                         fontWeight = FontWeight.ExtraBold
                                     )
 
-                                    val rows = HubGame.entries.chunked(2)
+                                    val rows = HubGame.entries.chunked(gameGridCols)
                                     rows.forEach { pair ->
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),
@@ -600,7 +661,9 @@ fun DuelLobbyOverlay(
                                     TactilePrimaryButton(
                                         text = tr("⚔ Создать комнату", "⚔ Create Room"),
                                         onClick = {
-                                            if (duel.hostTransport == DuelTransport.BLUETOOTH && !hubVm.duelManager.hasBluetoothPermissions()) {
+                                            if (duel.hostTransport == DuelTransport.ONLINE && !isPremium) {
+                                                onOpenPremium()
+                                            } else if (duel.hostTransport == DuelTransport.BLUETOOTH && !hubVm.duelManager.hasBluetoothPermissions()) {
                                                 btPermLauncher.launch(hubVm.duelManager.requiredBluetoothPermissions())
                                             } else {
                                                 hubVm.duelManager.hostRoom(
@@ -612,6 +675,142 @@ fun DuelLobbyOverlay(
                                         },
                                         modifier = Modifier.fillMaxWidth()
                                     )
+                                }
+                            }
+                        } else {
+                            // --- ONLINE MULTIPLAYER TAB (PREMIUM) ---
+                            Volumetric3DSurface(
+                                modifier = Modifier.fillMaxWidth(),
+                                faceTop = palette.surfaceTop,
+                                faceBottom = palette.surface,
+                                lipColor = palette.surfaceLip,
+                                borderColor = palette.accentBlue,
+                                cornerDp = 20.dp,
+                                depthDp = 5.dp,
+                                showSpecular = false,
+                                contentPadding = PaddingValues(14.dp)
+                            ) {
+                                Column(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        ChillVectorIcon(
+                                            type = ChillIconType.NETWORK_PLAY,
+                                            size = 24.dp,
+                                            tint = palette.textPrimary,
+                                            accent = palette.accentBlue
+                                        )
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = tr("Онлайн-дуэли через интернет", "Online Internet Duels"),
+                                                color = palette.textPrimary,
+                                                fontSize = 15.sp,
+                                                fontWeight = FontWeight.ExtraBold
+                                            )
+                                            Text(
+                                                text = tr("Premium активен • Выбери игру или введи код друга", "Premium active • Pick a game or enter a friend’s code"),
+                                                color = palette.textSecondary,
+                                                fontSize = 12.sp
+                                            )
+                                        }
+                                    }
+
+                                    if (!isCompactH) {
+                                        ChillMascotImage(pose = MascotPose.PLAY_INVITE, size = if (isTablet) 84.dp else 72.dp)
+                                    }
+
+                                    val onlineRows = HubGame.entries.chunked(gameGridCols)
+                                    onlineRows.forEach { pair ->
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            pair.forEach { game ->
+                                                val sel = duel.selectedGame == game
+                                                Volumetric3DSurface(
+                                                    modifier = Modifier.weight(1f),
+                                                    faceTop = if (sel) brightenForCap(palette.accentBlueSoft, 0.2f) else palette.surfaceTop,
+                                                    faceBottom = if (sel) palette.accentBlueSoft else palette.surfaceAlt,
+                                                    lipColor = if (sel) palette.accentSageLip else palette.surfaceLip,
+                                                    borderColor = if (sel) palette.accentBlue else palette.border,
+                                                    cornerDp = 14.dp,
+                                                    depthDp = 4.dp,
+                                                    isAccentFace = sel,
+                                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 7.dp),
+                                                    onClick = { hubVm.duelManager.setSelectedGame(game) }
+                                                ) {
+                                                    Row(
+                                                        modifier = Modifier.fillMaxWidth(),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(7.dp)
+                                                    ) {
+                                                        GamePreviewArtwork(game = game, modifier = Modifier.size(28.dp))
+                                                        Text(
+                                                            text = game.title,
+                                                            color = palette.textPrimary,
+                                                            fontSize = 12.sp,
+                                                            fontWeight = FontWeight.ExtraBold,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                            modifier = Modifier.weight(1f)
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    TactilePrimaryButton(
+                                        text = tr("🔍 Найти соперника онлайн", "🔍 Quick Online Match"),
+                                        onClick = {
+                                            hubVm.duelManager.showOnlineStatusMessage(
+                                                t(
+                                                    "Поиск соперника для «${duel.selectedGame.title}» готов к работе с твоим сервером ChillBoxServer! Как только сервер будет поднят, здесь начнётся подбор.",
+                                                    "Online matchmaking for ${duel.selectedGame.title} is ready for your ChillBoxServer! Start your server to go live."
+                                                )
+                                            )
+                                        },
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        OutlinedTextField(
+                                            value = onlineCodeDraft,
+                                            onValueChange = { if (it.length <= 8) onlineCodeDraft = it.uppercase() },
+                                            singleLine = true,
+                                            placeholder = { Text(tr("Код комнаты (6 симв.)", "Room code (6 chars)"), fontSize = 12.sp, color = palette.textSecondary) },
+                                            shape = palette.shape(14.dp),
+                                            colors = OutlinedTextFieldDefaults.colors(
+                                                focusedBorderColor = palette.accentBlue,
+                                                unfocusedBorderColor = palette.border,
+                                                focusedTextColor = palette.textPrimary,
+                                                unfocusedTextColor = palette.textPrimary
+                                            ),
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        TactileSecondaryButton(
+                                            text = tr("Войти", "Join"),
+                                            compact = true,
+                                            onClick = {
+                                                hubVm.duelManager.showOnlineStatusMessage(
+                                                    t(
+                                                        "Подключение по коду ${onlineCodeDraft.ifBlank { "------" }} активируется после привязки адреса сервера ChillBoxServer.",
+                                                        "Joining by code ${onlineCodeDraft.ifBlank { "------" }} activates once your ChillBoxServer URL is connected."
+                                                    )
+                                                )
+                                            }
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -686,20 +885,37 @@ fun DuelLobbyOverlay(
                                 }
 
                                 if (duel.isHost && duel.hostTransport == DuelTransport.WIFI && duel.hostIpHint.isNotBlank()) {
-                                    Box(
+                                    Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .clip(slotShape)
                                             .background(palette.surfaceAlt)
                                             .border(1.4.dp, palette.border, slotShape)
-                                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                                        contentAlignment = Alignment.Center
+                                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Text(
-                                            text = tr("IP комнаты: ${duel.hostIpHint}", "Room IP: ${duel.hostIpHint}"),
-                                            color = palette.textSecondary,
+                                            text = tr("IP: ${duel.hostIpHint}", "IP: ${duel.hostIpHint}"),
+                                            color = palette.textPrimary,
                                             fontSize = 12.sp,
-                                            fontWeight = FontWeight.Bold
+                                            fontWeight = FontWeight.ExtraBold,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        TactileSecondaryButton(
+                                            text = tr("Копировать", "Copy"),
+                                            compact = true,
+                                            onClick = {
+                                                runCatching {
+                                                    val cm = context.getSystemService(ClipboardManager::class.java)
+                                                    cm?.setPrimaryClip(ClipData.newPlainText("ChillBox IP", duel.hostIpHint))
+                                                }
+                                                Toast.makeText(
+                                                    context,
+                                                    t("IP скопирован: ${duel.hostIpHint}", "IP copied: ${duel.hostIpHint}"),
+                                                    Toast.LENGTH_SHORT
+                                                ).show()
+                                            }
                                         )
                                     }
                                 }
@@ -753,12 +969,16 @@ fun DuelLobbyOverlay(
         }
     }
 
-    if (showNameDialog) {
+    if (showNameDialog && settings.isGoogleRegistered) {
         PlayerNameDialog(
             initialName = settings.playerName,
-            onSave = {
-                hubVm.setPlayerName(it)
-                showNameDialog = false
+            requireSelection = false,
+            onSave = { chosen ->
+                val err = hubVm.saveRegisteredPlayerName(chosen)
+                if (err == ProfanityFilter.NameValidationError.NONE) {
+                    showNameDialog = false
+                }
+                err
             },
             onDismiss = { showNameDialog = false }
         )
@@ -868,9 +1088,26 @@ private fun TransportPillBadge(
     modifier: Modifier = Modifier
 ) {
     val palette = LocalAppPalette.current
-    val isWifi = transport == DuelTransport.WIFI
-    val accent = if (isWifi) palette.accentSage else palette.accentBlue
-    val bg = if (isWifi) palette.accentSageSoft else palette.accentBlueSoft
+    val accent = when (transport) {
+        DuelTransport.WIFI -> palette.accentSage
+        DuelTransport.BLUETOOTH -> palette.accentBlue
+        DuelTransport.ONLINE -> palette.accentRose
+    }
+    val bg = when (transport) {
+        DuelTransport.WIFI -> palette.accentSageSoft
+        DuelTransport.BLUETOOTH -> palette.accentBlueSoft
+        DuelTransport.ONLINE -> palette.accentBlueSoft
+    }
+    val iconType = when (transport) {
+        DuelTransport.WIFI -> ChillIconType.WIFI
+        DuelTransport.BLUETOOTH -> ChillIconType.BLUETOOTH
+        DuelTransport.ONLINE -> ChillIconType.NETWORK_PLAY
+    }
+    val labelText = when (transport) {
+        DuelTransport.WIFI -> "Wi-Fi"
+        DuelTransport.BLUETOOTH -> "BT"
+        DuelTransport.ONLINE -> tr("Онлайн", "Online")
+    }
     val shape = palette.shape(9.dp)
 
     Row(
@@ -883,13 +1120,13 @@ private fun TransportPillBadge(
         horizontalArrangement = Arrangement.spacedBy(3.dp)
     ) {
         ChillVectorIcon(
-            type = if (isWifi) ChillIconType.WIFI else ChillIconType.BLUETOOTH,
+            type = iconType,
             size = 13.dp,
             tint = palette.textPrimary,
             accent = accent
         )
         Text(
-            text = if (isWifi) "Wi-Fi" else "BT",
+            text = labelText,
             color = palette.textPrimary,
             fontSize = 10.sp,
             fontWeight = FontWeight.ExtraBold,
@@ -916,19 +1153,19 @@ private fun DuelSegmentChip(
         cornerDp = 15.dp,
         depthDp = 4.5.dp,
         isAccentFace = selected,
-        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 9.dp),
+        contentPadding = PaddingValues(horizontal = 7.dp, vertical = 9.dp),
         onClick = onClick
     ) {
         Row(
             horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            ChillVectorIcon(type = icon, size = 17.dp, tint = palette.textPrimary)
-            Spacer(modifier = Modifier.width(6.dp))
+            ChillVectorIcon(type = icon, size = 16.dp, tint = palette.textPrimary)
+            Spacer(modifier = Modifier.width(4.dp))
             Text(
                 text = label,
                 color = palette.textPrimary,
-                fontSize = 13.sp,
+                fontSize = if (palette.isRetro) 10.sp else 12.sp,
                 fontWeight = FontWeight.ExtraBold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -1088,58 +1325,108 @@ fun DuelOpponentHudBar(
 ) {
     val palette = LocalAppPalette.current
     val dotShape = if (palette.isRetro) palette.shape(2.dp) else CircleShape
+    val graceSec = duel.reconnectGraceSecondsLeft
+    val inGrace = graceSec > 0
     val attackBanner = duel.lastAttackBanner
+
+    val faceTop = when {
+        inGrace -> Color(0xFFF59E0B).copy(alpha = if (palette.isDarkSurface) 0.34f else 0.24f)
+        attackBanner != null -> palette.accentRose.copy(alpha = if (palette.isDarkSurface) 0.34f else 0.20f)
+        else -> palette.surfaceTop
+    }
+    val lipCol = when {
+        inGrace -> Color(0xFFB45309)
+        attackBanner != null -> palette.accentRoseLip
+        else -> palette.accentSageLip
+    }
+    val borderCol = when {
+        inGrace -> Color(0xFFF59E0B)
+        attackBanner != null -> palette.accentRose
+        else -> palette.accentSage
+    }
+    val rightHintColor = when {
+        inGrace -> if (palette.isDarkSurface) Color(0xFFFDE68A) else Color(0xFF92400E)
+        attackBanner != null -> palette.textPrimary
+        else -> palette.accentSage
+    }
 
     Volumetric3DSurface(
         modifier = modifier.fillMaxWidth(),
-        faceTop = if (attackBanner != null) palette.accentRose.copy(alpha = 0.22f) else palette.surfaceTop,
+        faceTop = faceTop,
         faceBottom = palette.surface,
-        lipColor = if (attackBanner != null) palette.accentRoseLip else palette.accentSageLip,
-        borderColor = if (attackBanner != null) palette.accentRose else palette.accentSage,
+        lipColor = lipCol,
+        borderColor = borderCol,
         cornerDp = 15.dp,
         depthDp = 4.dp,
         showSpecular = false,
         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
+        if (inGrace) {
             Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier.weight(1f)
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(8.dp)
-                        .clip(dotShape)
-                        .background(palette.accentSage)
-                )
                 Text(
-                    text = "VS " + duel.opponentName.ifBlank { tr("Соперник", "Rival") } + ":",
-                    color = palette.textSecondary,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1
-                )
-                Text(
-                    text = duel.opponentProgress.ifBlank { "${duel.opponentScore}" },
+                    text = "⏳ " + (duel.reconnectGraceReason ?: tr("Переподключение…", "Reconnecting…")),
                     color = palette.textPrimary,
-                    fontSize = 13.sp,
+                    fontSize = 12.sp,
                     fontWeight = FontWeight.ExtraBold,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = tr("${graceSec}с", "${graceSec}s"),
+                    color = rightHintColor,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    maxLines = 1
                 )
             }
-            Text(
-                text = goalHint,
-                color = palette.accentSage,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.ExtraBold,
-                maxLines = 1
-            )
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(dotShape)
+                            .background(if (attackBanner != null) palette.accentRose else palette.accentSage)
+                    )
+                    Text(
+                        text = "VS " + duel.opponentName.ifBlank { tr("Соперник", "Rival") } + ":",
+                        color = palette.textPrimary.copy(alpha = 0.85f),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1
+                    )
+                    Text(
+                        text = duel.opponentProgress.ifBlank { "${duel.opponentScore}" },
+                        color = palette.textPrimary,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = goalHint,
+                    color = rightHintColor,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    maxLines = 1
+                )
+            }
         }
     }
 }
@@ -1163,7 +1450,7 @@ fun DuelResultDialog(
         DuelResult.NONE -> tr("Вот и финиш!", "That’s a wrap!")
     }
     val subtitle = when (duel.result) {
-        DuelResult.WON -> tr("Дай лапу! В копилку +80 ⭐", "High paw! +80 ⭐ in the bank")
+        DuelResult.WON -> tr("Дай лапу! В копилку +${StarEconomy.DUEL_WIN} ⭐", "High paw! +${StarEconomy.DUEL_WIN} ⭐ in the bank")
         DuelResult.LOST -> tr("Вот это гонка! Как насчёт реванша?", "What a race! Up for a rematch?")
         else -> tr("Соединение закрыто. Я рядом!", "The connection closed. I’m still here!")
     }
@@ -1261,47 +1548,87 @@ fun DuelResultDialog(
 @Composable
 fun PlayerNameDialog(
     initialName: String,
-    onSave: (String) -> Unit,
+    requireSelection: Boolean = false,
+    onSave: (String) -> ProfanityFilter.NameValidationError,
     onDismiss: () -> Unit
 ) {
     val palette = LocalAppPalette.current
+    val safePad = rememberSafeDialogPadding()
+    val maxW = rememberDialogMaxWidth()
+    val shape = palette.shape(28.dp)
     var draft by remember(initialName) { mutableStateOf(initialName) }
+    var nameError by remember { mutableStateOf<String?>(null) }
+
+    val trySubmit = {
+        val localErr = ProfanityFilter.validatePlayerName(draft)
+        val finalErr = if (localErr == ProfanityFilter.NameValidationError.NONE) onSave(draft) else localErr
+        nameError = when (finalErr) {
+            ProfanityFilter.NameValidationError.NONE -> null
+            ProfanityFilter.NameValidationError.TOO_SHORT ->
+                t("Слишком короткое имя (минимум 2 символа).", "Name is too short (min 2 characters).")
+            ProfanityFilter.NameValidationError.TOO_LONG ->
+                t("Слишком длинное имя (максимум 16 символов).", "Name is too long (max 16 characters).")
+            ProfanityFilter.NameValidationError.INVALID_CHARS ->
+                t("Допустимы только буквы, цифры, пробел, дефис, точка и _.", "Only letters, numbers, spaces, hyphens, dots, and _ are allowed.")
+            ProfanityFilter.NameValidationError.PROFANITY ->
+                t("Недопустимое имя: обнаружена нецензурная лексика или оскорбление.", "Inappropriate name: profanity or insult detected.")
+        }
+    }
 
     AlertDialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
-        modifier = TabletDialogModifier(),
+        onDismissRequest = { if (!requireSelection) onDismiss() },
+        properties = DialogProperties(
+            dismissOnBackPress = !requireSelection,
+            dismissOnClickOutside = false,
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        ),
+        modifier = Modifier
+            .padding(safePad)
+            .widthIn(max = maxW)
+            .fillMaxWidth()
+            .border(palette.frameBorderDp(2.2.dp), palette.border, shape),
         containerColor = palette.surface,
         titleContentColor = palette.textPrimary,
         textContentColor = palette.textPrimary,
-        shape = palette.shape(28.dp),
+        shape = shape,
         title = {
             MascotDialogTitle(
                 pose = MascotPose.GREETING,
-                title = tr("Имя игрока", "Player Name"),
-                subtitle = tr("Видно в дуэлях и рекордах", "Shown in duels & scores"),
+                title = if (requireSelection) tr("Выбери имя игрока", "Choose Player Name") else tr("Имя игрока", "Player Name"),
+                subtitle = tr("Видно в сетевых играх", "Shown in multiplayer games"),
                 mascotSize = 68.dp
             )
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    text = tr("Как к тебе обращаться в лобби и таблице рекордов?", "What name should rivals see in lobbies and leaderboards?"),
+                    text = if (requireSelection) {
+                        tr(
+                            "Аккаунт Google подключён! Придумай имя игрока (2–16 символов). Ругательства и оскорбления запрещены на кириллице и латинице.",
+                            "Google account linked! Pick your player name (2–16 characters). Profanity and insults are blocked in both Cyrillic and Latin."
+                        )
+                    } else {
+                        tr(
+                            "Придумай имя игрока (2–16 символов). Ругательства и оскорбления запрещены на кириллице и латинице.",
+                            "Choose your player name (2–16 characters). Profanity and insults are blocked in both Cyrillic and Latin."
+                        )
+                    },
                     color = palette.textSecondary,
                     fontSize = 13.sp,
                     lineHeight = 18.sp
                 )
                 OutlinedTextField(
                     value = draft,
-                    onValueChange = { if (it.length <= 16) draft = it },
+                    onValueChange = { if (it.length <= 16) { draft = it; nameError = null } },
                     singleLine = true,
-                    placeholder = { Text(tr("Игрок", "Player"), color = palette.textSecondary) },
+                    placeholder = { Text(tr("Например: Fox_Almaty", "e.g. Fox_Player"), color = palette.textSecondary) },
                     shape = palette.shape(16.dp),
                     keyboardOptions = KeyboardOptions(
                         capitalization = KeyboardCapitalization.Words,
                         imeAction = ImeAction.Done
                     ),
-                    keyboardActions = KeyboardActions(onDone = { onSave(draft) }),
+                    keyboardActions = KeyboardActions(onDone = { trySubmit() }),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = palette.accentSage,
                         unfocusedBorderColor = palette.border,
@@ -1311,21 +1638,28 @@ fun PlayerNameDialog(
                     ),
                     modifier = Modifier.fillMaxWidth()
                 )
+                if (nameError != null) {
+                    Text(
+                        text = nameError!!,
+                        color = palette.accentRose,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                UniformDialogButton(
+                    text = tr("Сохранить имя", "Save Name"),
+                    tone = UniformDialogButtonTone.PRIMARY,
+                    onClick = { trySubmit() }
+                )
+                if (!requireSelection) {
+                    UniformDialogButton(
+                        text = tr("Отмена", "Cancel"),
+                        tone = UniformDialogButtonTone.NEUTRAL,
+                        onClick = onDismiss
+                    )
+                }
             }
         },
-        confirmButton = {
-            TactilePrimaryButton(
-                text = tr("Сохранить", "Save"),
-                onClick = { onSave(draft) },
-                modifier = Modifier.widthIn(min = 128.dp)
-            )
-        },
-        dismissButton = {
-            TactileSecondaryButton(
-                text = tr("Отмена", "Cancel"),
-                compact = true,
-                onClick = onDismiss
-            )
-        }
+        confirmButton = {}
     )
 }

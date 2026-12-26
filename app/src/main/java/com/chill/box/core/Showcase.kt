@@ -64,8 +64,8 @@ internal fun Modifier.showcaseLighting(p: AppPalette, accent: Color, index: Int)
         val dark = p.isDarkSurface
         val light = if (dark) lerp(accent, Color.White, 0.48f) else Color.White
         val halo = Brush.radialGradient(
-            listOf(light.copy(alpha = if (dark) 0.26f else 0.92f), light.copy(alpha = 0f)),
-            Offset(w * 0.48f, h * 0.44f), (w * 0.55f).coerceAtLeast(1f)
+            listOf(light.copy(alpha = if (dark) 0.22f else 0.43f), light.copy(alpha = 0f)),
+            Offset(w * 0.38f, h * 0.32f), (s * 0.78f).coerceAtLeast(1f)
         )
         val edge = Brush.verticalGradient(
             0f to p.shadowColor.copy(alpha = 0.22f),
@@ -74,14 +74,14 @@ internal fun Modifier.showcaseLighting(p: AppPalette, accent: Color, index: Int)
             1f to light.copy(alpha = 0.23f)
         )
         val flip = index % 2 == 0
-        val glint = Color.White.copy(alpha = if (dark) 0.66f else 0.93f)
+        val glint = lerp(accent, Color.White, 0.72f).copy(alpha = if (dark) 0.62f else 0.76f)
         onDrawBehind {
             if (s > 1f) {
                 if (!p.isPixelFamily) drawRect(halo)
                 if (w > h * 1.22f) {
                     val cy = h * 0.53f
                     val axis = Offset(w * 0.5f, cy)
-                    val tint = light.copy(alpha = if (dark) 0.12f else 0.32f)
+                    val tint = light.copy(alpha = if (dark) 0.10f else 0.17f)
                     if (p.isCartoon) {
                         drawCircle(tint, h * 0.62f, axis)
                         drawCircle(tint, h * 0.68f, axis, style = Stroke(1.2f * density))

@@ -1,6 +1,7 @@
 package com.chill.box.hub
 
 import androidx.compose.foundation.background
+import com.chill.box.city.TownRoot
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,6 +28,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -39,11 +44,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import com.chill.box.core.ChillBoxLogo
 import com.chill.box.core.FloatingMascotAssistant
-import com.chill.box.core.DailyBonusDialog
 import com.chill.box.core.GamePreviewArtwork
 import com.chill.box.core.HubGame
 import com.chill.box.core.HubSettingsViewModel
 import com.chill.box.core.LocalAppPalette
+import com.chill.box.core.LocalOpenStarPanel
 import com.chill.box.core.SharedAboutDialog
 import com.chill.box.core.SharedIconButton
 import com.chill.box.core.ChillVectorIcon
@@ -79,6 +84,9 @@ fun HubHomeScreen(
     maxSupportedRefreshHz: Int,
     onSelectGame: (HubGame) -> Unit,
     onOpenDuelLobby: () -> Unit = {},
+    onOpenPremium: () -> Unit = {},
+    highlightChillTown: Boolean = false,
+    onChillTownOpened: () -> Unit = {},
     onOpenAppTour: () -> Unit = {}
 ) {
     val settings by hubVm.settings.collectAsState()
@@ -86,10 +94,20 @@ fun HubHomeScreen(
     val summary by hubVm.summary.collectAsState()
     val stars by hubVm.stars.collectAsState()
     val bonusAvailable by hubVm.dailyBonusAvailable.collectAsState()
+    val openStarPanel = LocalOpenStarPanel.current
+    val starAction = if (bonusAvailable) tr("Ежедневный подарок", "Daily gift") else tr("Мой прогресс", "My progress")
     val palette = LocalAppPalette.current
     var showSettings by rememberSaveable { mutableStateOf(false) }
     var showAbout by rememberSaveable { mutableStateOf(false) }
-    var showMascotBonus by rememberSaveable { mutableStateOf(false) }
+    val isPremium = com.chill.box.core.LocalPremium.current
+    var townOpen by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(isPremium) {
+        if (!isPremium) townOpen = false
+    }
+    if (townOpen && isPremium) {
+        TownRoot(hubVm) { townOpen = false }
+        return
+    }
 
     LaunchedEffect(Unit) {
         hubVm.refreshSummary()
@@ -201,42 +219,103 @@ fun HubHomeScreen(
                     .safeDrawingPadding()
                     .padding(
                         horizontal = if (isTablet) 24.dp else 12.dp,
-                        vertical = if (isTablet) 12.dp else 8.dp
+                        vertical = if (isCompactH) 4.dp else if (isTablet) 12.dp else 8.dp
                     ),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                // Clean, Non-Overlapping Top Header (Logo+Title takes flexible width; 3 crisp buttons on right)
+                // Clean, Non-Overlapping Top Header (adaptive down to 320-360dp narrow phones)
+                val isNarrowW = !isTablet && wDp < 375f
+                val headerBtnH = if (isCompactH) 38.dp else if (isNarrowW) 40.dp else 44.dp
                 Row(
                     modifier = Modifier
                         .widthIn(max = maxGridWidth)
                         .fillMaxWidth()
-                        .padding(bottom = if (isTablet) 12.dp else 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        .padding(bottom = if (isCompactH) 5.dp else if (isTablet) 12.dp else 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(if (isNarrowW) 5.dp else 8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Row(
                         modifier = Modifier.weight(1f),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        ChillBoxLogo(size = if (isTablet) 50.dp else 40.dp)
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Column(modifier = Modifier.weight(1f)) {
+                        ChillBoxLogo(size = if (isCompactH || isNarrowW) 34.dp else if (isTablet) 48.dp else 38.dp)
+                        Spacer(modifier = Modifier.width(if (isNarrowW) 5.dp else 8.dp))
+                        if (!isPremium) {
+                            // Free version: non-interactive ChillBox title only
                             Text(
                                 text = stringResource(R.string.app_name),
                                 color = palette.textPrimary,
-                                fontSize = if (isTablet) 26.sp else 20.sp,
+                                fontSize = if (isTablet) 24.sp else if (palette.isRetro) 16.sp else 20.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
                             )
-                            Text(
-                                text = tr("8 игр • ${settings.visualStyle.shortTitle}", "8 games • ${settings.visualStyle.shortTitle}"),
-                                color = palette.textSecondary,
-                                fontSize = if (isTablet) 12.sp else 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                        } else {
+                            // Premium version: interactive ChillTown button (highlighted right after subscribing)
+                            val townFaceTop = when {
+                                highlightChillTown -> Color(0xFFFFEC99)
+                                palette.isHighContrast -> palette.accentSage
+                                else -> palette.accentSageSoft
+                            }
+                            val townFaceBottom = when {
+                                highlightChillTown -> Color(0xFFE5A41F)
+                                palette.isHighContrast -> palette.accentSage
+                                else -> palette.surface
+                            }
+                            val townLip = if (highlightChillTown) Color(0xFF965D05) else palette.accentSageLip
+                            val townBorder = if (highlightChillTown) Color(0xFFFFD54F) else palette.accentSage
+                            val townInk = when {
+                                highlightChillTown -> Color(0xFF281400)
+                                palette.isHighContrast -> palette.onAccent
+                                else -> palette.textPrimary
+                            }
+                            Volumetric3DSurface(
+                                modifier = Modifier
+                                    .height(headerBtnH)
+                                    .widthIn(max = if (isTablet || isLandscapeWide) 210.dp else 156.dp),
+                                faceTop = townFaceTop,
+                                faceBottom = townFaceBottom,
+                                lipColor = townLip,
+                                borderColor = townBorder,
+                                cornerDp = 15.dp,
+                                depthDp = 4.5.dp,
+                                isAccentFace = highlightChillTown || palette.isHighContrast,
+                                contentPadding = PaddingValues(horizontal = if (isTablet) 12.dp else 9.dp, vertical = 4.dp),
+                                onClick = {
+                                    onChillTownOpened()
+                                    townOpen = true
+                                }
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    ChillVectorIcon(
+                                        type = ChillIconType.HOME,
+                                        size = 15.dp,
+                                        tint = townInk,
+                                        accent = townInk
+                                    )
+                                    Text(
+                                        text = "ChillTown",
+                                        color = townInk,
+                                        fontSize = if (isTablet) 15.sp else if (palette.isRetro) 11.sp else 13.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    if (highlightChillTown) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(7.dp)
+                                                .clip(CircleShape)
+                                                .background(Color(0xFFD81B60))
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
 
@@ -244,9 +323,9 @@ fun HubHomeScreen(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        // 2P Duel Lobby Button
+                        // Free -> Premium Crown button; Premium -> Multiplayer Network Play button
                         Volumetric3DSurface(
-                            modifier = Modifier.height(44.dp),
+                            modifier = Modifier.height(headerBtnH),
                             faceTop = palette.accentBlueSoft,
                             faceBottom = palette.surface,
                             lipColor = palette.surfaceLip,
@@ -254,27 +333,31 @@ fun HubHomeScreen(
                             cornerDp = 15.dp,
                             depthDp = 4.5.dp,
                             contentPadding = PaddingValues(horizontal = 9.dp, vertical = 4.dp),
-                            onClick = onOpenDuelLobby
+                            onClick = { if (isPremium) onOpenDuelLobby() else onOpenPremium() }
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
-                                ChillVectorIcon(type = ChillIconType.DUEL_VS, size = 16.dp, accent = palette.accentBlue)
-                                Text(
-                                    text = "2P",
-                                    color = palette.textPrimary,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
+                                if (!isPremium) {
+                                    com.chill.box.core.Crown()
+                                } else {
+                                    ChillVectorIcon(
+                                        type = ChillIconType.NETWORK_PLAY,
+                                        size = 25.dp,
+                                        tint = palette.textPrimary,
+                                        accent = palette.accentBlue
+                                    )
+                                }
                             }
                         }
 
-                        // Compact Star Bank Pill (tap opens Daily Gift / Cheer)
+                        // Star counter opens the available gift or personal progress
                         Volumetric3DSurface(
-                            modifier = Modifier.height(44.dp),
+                            modifier = Modifier.height(headerBtnH).semantics {
+                                role = Role.Button
+                                contentDescription = starAction
+                            },
                             faceTop = if (bonusAvailable) palette.accentSageSoft else palette.surfaceTop,
                             faceBottom = if (bonusAvailable) palette.accentSageSoft else palette.surface,
                             lipColor = if (bonusAvailable) palette.accentSageLip else palette.surfaceLip,
@@ -283,7 +366,7 @@ fun HubHomeScreen(
                             depthDp = 4.5.dp,
                             isAccentFace = bonusAvailable,
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                            onClick = { showMascotBonus = true }
+                            onClick = openStarPanel
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
@@ -312,7 +395,7 @@ fun HubHomeScreen(
                         // Fixed-size Settings Gear Button (NEVER crushed!)
                         SharedIconButton(
                             label = "⚙️",
-                            buttonSize = 44.dp,
+                            buttonSize = headerBtnH,
                             onClick = { showSettings = true }
                         )
                     }
@@ -353,7 +436,7 @@ fun HubHomeScreen(
             }
 
             // Floating Draggable Clippy-style Fox Assistant (Main Hub ONLY; closable & restorable in Settings)
-            if (settings.isMascotWidgetVisible && !showSettings && !showMascotBonus && !showAbout) {
+            if (settings.isMascotWidgetVisible && !showSettings && !showAbout) {
                 FloatingMascotAssistant(
                     xFrac = settings.mascotWidgetX,
                     yFrac = settings.mascotWidgetY,
@@ -362,7 +445,7 @@ fun HubHomeScreen(
                     summary = summary,
                     onPositionCommitted = hubVm::setMascotWidgetPosition,
                     onHideWidget = { hubVm.setMascotWidgetVisible(false) },
-                    onOpenDailyBonus = { showMascotBonus = true },
+                    onOpenDailyBonus = openStarPanel,
                     onOpenDuelLobby = onOpenDuelLobby,
                     onOpenSettings = { showSettings = true },
                     onOpenAppTour = onOpenAppTour,
@@ -398,19 +481,6 @@ fun HubHomeScreen(
                         showAbout = true
                     },
                     onDismiss = { showSettings = false }
-                )
-            }
-
-            if (showMascotBonus) {
-                DailyBonusDialog(
-                    streakDay = hubVm.currentDailyStreakDay(),
-                    rewardStars = hubVm.dailyBonusRewardStars(),
-                    bonusAvailable = bonusAvailable,
-                    onClaim = {
-                        hubVm.claimDailyBonus()
-                        showMascotBonus = false
-                    },
-                    onDismiss = { showMascotBonus = false }
                 )
             }
 

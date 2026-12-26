@@ -189,16 +189,16 @@ fun MascotDialogTitle(
 private val MASCOT_CHEER_QUOTES_RU = listOf(
     "Выбирай игру. Я уже проверил все восемь — рекламы ни в одной. Даже под плитками!",
     "Какие фишки тебе больше нравятся — пиксельные или объёмные? В ⚙️ можно примерить все четыре стиля!",
-    "На двоих у нас восемь игр и один болельщик. Это я! Зови друга в «2P».",
-    "Бывает, лапа соскользнёт. Видишь ↩? Нажми, чтобы отменить ход.",
+    "На двоих у нас восемь игр и один болельщик. Это я! Дуэли есть в Premium.",
+    "Лапа соскользнула? Глянь на бустеры. Иногда одного хватает, чтобы спасти партию.",
     "Интернет ушёл гулять? Пусть гуляет! Игры и твой прогресс здесь, на устройстве."
 )
 
 private val MASCOT_CHEER_QUOTES_EN = listOf(
     "Pick any game. I checked all eight for ads. Couldn’t find a single one, even under the tiles!",
     "Chunky pixels or a little 3D? Try all four styles in Settings ⚙️ and see which one feels right.",
-    "Eight games, two players, one very loud fan. That’s me! Tap 2P to play with a friend.",
-    "Paw slipped? Happens to me all the time. Tap ↩ to undo your last move.",
+    "Eight games, two players, one very loud fan. That’s me! Duels are in Premium.",
+    "Paw slipped? Take a look at your boosters. One might save the round.",
     "Internet gone for a walk? Let it roam! Your games and progress are right here on your device."
 )
 
@@ -394,7 +394,8 @@ fun FloatingMascotAssistant(
     var bubbleOpen by rememberSaveable { mutableStateOf(false) }
     var tipIndex by rememberSaveable { mutableIntStateOf(0) }
 
-    val tips = remember(bonusAvailable, rewardStars, summary) {
+    val premium = LocalPremium.current
+    val tips = remember(bonusAvailable, rewardStars, summary, premium) {
         buildList {
             if (bonusAvailable) {
                 add(
@@ -411,9 +412,9 @@ fun FloatingMascotAssistant(
             add(
                 ClippyTip(
                     pose = MascotPose.PLAY_INVITE,
-                    textRu = "Есть с кем сыграть? Жми «2P». Я буду болеть за вас обоих!",
-                    textEn = "Got a friend nearby? Tap 2P. I’ll cheer for both of you!",
-                    actionLabelRu = "⚔️ В дуэль",
+                    textRu = if (premium) "Зови друга в сетевую игру — по Wi-Fi, Bluetooth или Онлайн!" else "Есть с кем сыграть рядом? Заходи в сетевую игру по Wi-Fi или Bluetooth!",
+                    textEn = if (premium) "Challenge a friend over Wi-Fi, Bluetooth, or Online!" else "Got a friend nearby? Play head-to-head over Wi-Fi or Bluetooth!",
+                    actionLabelRu = "⚔️ В лобби",
                     actionLabelEn = "⚔️ 2P Lobby",
                     actionKind = "DUEL"
                 )

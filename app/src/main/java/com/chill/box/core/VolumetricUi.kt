@@ -19,7 +19,6 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
@@ -104,7 +103,7 @@ fun Volumetric3DSurface(
         Modifier
     }
 
-    val shadowElev = if (!palette.isHighContrast && !palette.isPixelFamily && enabled) {
+    val shadowElev = if (!palette.isHighContrast && !palette.isPixelFamily && palette.powerProfile != PowerProfile.ECO && enabled) {
         (7.0f - pressRatio * 4.8f).coerceAtLeast(1.6f).dp
     } else {
         0.dp
@@ -175,190 +174,7 @@ fun Volumetric3DSurface(
                         )
                     )
                 )
-                .drawWithCache {
-                    val dark = palette.isDarkSurface
-                    val shine = if (palette.isCartoon && showSpecular && !palette.isHighContrast) {
-                        val white = Color.White
-                        val light = when {
-                            isAccentFace -> 0.36f
-                            dark -> 0.12f
-                            else -> 0.84f
-                        } * alpha
-                        Brush.linearGradient(
-                            0f to white.copy(alpha = light),
-                            0.37f to white.copy(alpha = light * 0.14f),
-                            0.65f to white.copy(alpha = 0f),
-                            1f to palette.shadowColor.copy(alpha = (if (dark) 0.28f else 0.075f) * alpha),
-                            start = Offset.Zero, end = Offset(size.width * 0.58f, size.height)
-                        )
-                    } else null
-                    val bevel = if (shine != null) Brush.verticalGradient(
-                        0f to Color.White.copy(alpha = (if (dark) 0.40f else 0.86f) * alpha),
-                        0.45f to Color.White.copy(alpha = 0f),
-                        1f to palette.shadowColor.copy(alpha = (if (dark) 0.54f else 0.19f) * alpha)
-                    ) else null
-                    onDrawBehind {
-                        if (shine != null && bevel != null && size.minDimension > 6f * density) {
-                            drawRect(shine)
-                            val rim = minOf(3.8f * density, size.minDimension * 0.105f)
-                            val rad = (cornerDp.toPx() - rim).coerceAtLeast(0f)
-                            drawRoundRect(
-                                bevel, Offset(rim, rim), Size(size.width - 2 * rim, size.height - 2 * rim),
-                                CornerRadius(rad, rad), style = Stroke(rim)
-                            )
-                        }
-                    }
-                }
-                .drawWithContent {
-                    val w = size.width
-                    val h = size.height
-
-                    if (!palette.isHighContrast && showSpecular && w > 12f && h > 12f) {
-                        when (palette.visualStyle) {
-                            VisualStyle.RETRO_8BIT -> {
-                                // Crisp 8-Bit NES 2-step pixel bevel + corner shine pixel
-                                val bevel = (2.6f * density).coerceAtLeast(2f).coerceAtMost(minOf(w, h) * 0.16f)
-                                val topBright = if (isAccentFace) {
-                                    Color.White.copy(alpha = alpha * 0.44f)
-                                } else {
-                                    palette.surfaceHighlight.copy(alpha = alpha * (if (palette.isDarkSurface) 0.48f else 0.92f))
-                                }
-                                val botShade = Color.Black.copy(alpha = alpha * (if (palette.isDarkSurface) 0.36f else 0.16f))
-
-                                drawRect(topBright, Offset(0f, 0f), Size(w, bevel))
-                                drawRect(topBright.copy(alpha = topBright.alpha * 0.85f), Offset(0f, 0f), Size(bevel, h))
-                                drawRect(botShade, Offset(0f, h - bevel), Size(w, bevel))
-                                drawRect(botShade, Offset(w - bevel, 0f), Size(bevel, h))
-                                val dot = (bevel * 1.15f).coerceIn(2.5f, 5.5f)
-                                drawRect(
-                                    color = Color.White.copy(alpha = alpha * 0.56f),
-                                    topLeft = Offset(bevel * 1.35f, bevel * 1.35f),
-                                    size = Size(dot, dot)
-                                )
-                            }
-
-                            VisualStyle.ARCADE_16BIT -> {
-                                // 16-Bit SNES Metallic/Stone Arcade Bevel + Inner Recessed Groove + Corner Rivets!
-                                val bevel = (2.4f * density).coerceAtLeast(2f).coerceAtMost(minOf(w, h) * 0.14f)
-                                val goldSheen = if (isAccentFace) {
-                                    Color(0xFFFFF3B8).copy(alpha = alpha * 0.46f)
-                                } else {
-                                    palette.surfaceHighlight.copy(alpha = alpha * (if (palette.isDarkSurface) 0.36f else 0.78f))
-                                }
-                                val darkEdge = Color.Black.copy(alpha = alpha * (if (palette.isDarkSurface) 0.34f else 0.16f))
-
-                                // Top metallic specular strip & left light bevel
-                                drawRect(goldSheen, Offset(0f, 0f), Size(w, bevel * 1.15f))
-                                drawRect(goldSheen.copy(alpha = goldSheen.alpha * 0.65f), Offset(0f, 0f), Size(bevel, h))
-                                // Subtle 1px inner gold/emerald accent line
-                                drawRect(
-                                    color = (if (isAccentFace) Color.White else palette.accentBlue).copy(alpha = alpha * 0.20f),
-                                    topLeft = Offset(bevel, bevel * 1.2f),
-                                    size = Size((w - bevel * 2f).coerceAtLeast(1f), 1.4f * density)
-                                )
-                                // Shaded bottom & right bevel
-                                drawRect(darkEdge, Offset(0f, h - bevel * 1.2f), Size(w, bevel * 1.2f))
-                                drawRect(darkEdge.copy(alpha = darkEdge.alpha * 0.7f), Offset(w - bevel, 0f), Size(bevel, h))
-
-                                // 4 tiny arcade corner rivets on medium/large buttons & cards
-                                if (w > 64f * density && h > 34f * density) {
-                                    val rOff = 6.5f * density
-                                    val rSz = 2.4f * density
-                                    val rivetCol = palette.border.copy(alpha = alpha * 0.55f)
-                                    val rivetHi = Color.White.copy(alpha = alpha * 0.55f)
-                                    val pts = arrayOf(
-                                        Offset(rOff, rOff),
-                                        Offset(w - rOff, rOff),
-                                        Offset(rOff, h - rOff),
-                                        Offset(w - rOff, h - rOff)
-                                    )
-                                    for (pt in pts) {
-                                        drawRect(rivetCol, Offset(pt.x - rSz * 0.5f, pt.y - rSz * 0.5f), Size(rSz, rSz))
-                                        drawRect(rivetHi, Offset(pt.x - rSz * 0.5f, pt.y - rSz * 0.5f), Size(rSz * 0.5f, rSz * 0.5f))
-                                    }
-                                }
-                            }
-
-                            VisualStyle.LOW_POLY_3D -> {
-                                // Flat-Shaded Low-Poly 3D Facet Split (sunlit upper-left triangle vs cool lower-right triangle!)
-                                facetPath.rewind()
-                                facetPath.moveTo(0f, 0f)
-                                facetPath.lineTo(w, 0f)
-                                facetPath.lineTo(0f, h)
-                                facetPath.close()
-                                drawPath(
-                                    path = facetPath,
-                                    color = Color.White.copy(alpha = (if (isAccentFace) 0.16f else if (palette.isDarkSurface) 0.08f else 0.42f) * alpha)
-                                )
-
-                                // Secondary triangular light facet along top edge
-                                facetPath.rewind()
-                                facetPath.moveTo(0f, 0f)
-                                facetPath.lineTo(w, 0f)
-                                facetPath.lineTo(w * 0.62f, h * 0.34f)
-                                facetPath.close()
-                                drawPath(
-                                    path = facetPath,
-                                    color = Color.White.copy(alpha = (if (isAccentFace) 0.18f else if (palette.isDarkSurface) 0.07f else 0.32f) * alpha)
-                                )
-
-                                // Cool flat shadow facet on lower-right corner
-                                facetPath.rewind()
-                                facetPath.moveTo(w, h)
-                                facetPath.lineTo(w, h * 0.38f)
-                                facetPath.lineTo(w * 0.35f, h)
-                                facetPath.close()
-                                drawPath(
-                                    path = facetPath,
-                                    color = Color.Black.copy(alpha = (if (isAccentFace) 0.12f else if (palette.isDarkSurface) 0.18f else 0.06f) * alpha)
-                                )
-
-                                // Crisp geometric top ridge highlight
-                                drawLine(
-                                    color = Color.White.copy(alpha = (if (palette.isDarkSurface) 0.28f else 0.85f) * alpha),
-                                    start = Offset(0f, 1.5f * density),
-                                    end = Offset(w, 1.5f * density),
-                                    strokeWidth = 2.2f * density
-                                )
-                            }
-
-                            VisualStyle.CARTOON -> {
-                                // Small, curved studio reflection clear of the label.
-                                if (isAccentFace && w > 36f * density && h > 22f * density) {
-                                    val r = minOf(cornerDp.toPx(), h * 0.45f, w * 0.35f)
-                                    val inset = minOf(4f * density, r * 0.48f)
-                                    val diameter = 2f * (r - inset)
-                                    if (diameter > 0f) {
-                                        drawArc(
-                                            Color.White.copy(alpha = 0.68f * alpha), 196f, 66f, false,
-                                            Offset(inset, inset), Size(diameter, diameter),
-                                            style = Stroke(width = 1.9f * density, cap = androidx.compose.ui.graphics.StrokeCap.Round)
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    drawContent()
-
-                    // Fine inner rim: gives the cartoon surfaces a cleaner glass/enamel finish
-                    // without changing their bounds, content layout or touch target.
-                    if (!palette.isHighContrast && palette.isCartoon && showSpecular && w > 18f * density && h > 18f * density) {
-                        val inset = 2.35f * density
-                        val rimWidth = 0.9f * density
-                        val corner = (cornerDp.toPx() - inset).coerceAtLeast(1f)
-                        drawRoundRect(
-                            color = palette.surfaceHighlight.copy(
-                                alpha = (if (palette.isDarkSurface) 0.24f else 0.68f) * alpha
-                            ),
-                            topLeft = Offset(inset, inset),
-                            size = Size(w - inset * 2f, h - inset * 2f),
-                            cornerRadius = CornerRadius(corner, corner),
-                            style = Stroke(width = rimWidth)
-                        )
-                    }
-                }
+                .studioSurfaceFinish(palette, cornerDp, showSpecular, isAccentFace, alpha)
                 .border(
                     width = palette.frameBorderDp(2.dp),
                     color = borderColor.copy(alpha = alpha),
@@ -376,3 +192,84 @@ fun brightenForCap(base: Color, amount: Float = 0.22f): Color =
 
 fun darkenForLip(base: Color, amount: Float = 0.30f): Color =
     lerp(base, Color.Black, amount.coerceIn(0f, 1f))
+
+/** Paints the finish inside the surface without changing its size or input handling. */
+internal fun Modifier.studioSurfaceFinish(
+    palette: AppPalette,
+    cornerDp: Dp,
+    showSpecular: Boolean = true,
+    accent: Boolean = false,
+    alpha: Float = 1f
+): Modifier {
+    if (!showSpecular || palette.isHighContrast) return this
+    return drawWithCache {
+        val w = size.width
+        val h = size.height
+        val dark = palette.isDarkSurface
+        val radius = cornerDp.toPx()
+        val sheen = Brush.linearGradient(
+            0f to Color.White.copy(alpha = (if (dark) 0.18f else if (accent) 0.29f else 0.42f) * alpha),
+            0.52f to Color.Transparent,
+            1f to palette.shadowColor.copy(alpha = (if (dark) 0.20f else 0.10f) * alpha),
+            start = Offset.Zero,
+            end = Offset(w * 0.55f, h)
+        )
+        val edge = Brush.verticalGradient(
+            0f to Color.White.copy(alpha = (if (dark) 0.28f else 0.53f) * alpha),
+            0.55f to Color.Transparent,
+            1f to palette.shadowColor.copy(alpha = 0.24f * alpha)
+        )
+        val facet = Path().apply {
+            moveTo(0f, 0f)
+            lineTo(w, 0f)
+            lineTo(w * 0.66f, h * 0.27f)
+            lineTo(0f, h * 0.82f)
+            close()
+        }
+        val lowerFacet = Path().apply {
+            moveTo(w, h)
+            lineTo(w, h * 0.32f)
+            lineTo(w * 0.26f, h)
+            close()
+        }
+        val pixel = density.coerceAtLeast(1f)
+        onDrawWithContent {
+            if (size.minDimension > 6 * density) {
+                when (palette.visualStyle) {
+                    VisualStyle.RETRO_8BIT -> {
+                        val light = palette.surfaceHighlight.copy(alpha = (if (dark) 0.44f else 0.64f) * alpha)
+                        val shade = palette.shadowColor.copy(alpha = 0.32f * alpha)
+                        val step = pixel * 2
+                        drawRect(light, Offset(step, 0f), Size(w - 2 * step, step))
+                        drawRect(light, Offset(0f, step), Size(step, h - 2 * step))
+                        drawRect(shade, Offset(step, h - step), Size(w - 2 * step, step))
+                        drawRect(shade, Offset(w - step, step), Size(step, h - 2 * step))
+                    }
+                    VisualStyle.ARCADE_16BIT -> {
+                        val gold = lerp(palette.surfaceHighlight, Color(0xFFFFD993), 0.46f)
+                        val inset = pixel * 2
+                        drawRect(gold.copy(alpha = (if (dark) 0.45f else 0.65f) * alpha),
+                            Offset(inset, inset), Size(w - 2 * inset, pixel))
+                        drawRect(gold.copy(alpha = 0.20f * alpha), Offset(inset, inset + pixel),
+                            Size(w - 2 * inset, pixel))
+                        drawRect(palette.shadowColor.copy(alpha = 0.24f * alpha),
+                            Offset(inset, h - inset - pixel), Size(w - 2 * inset, pixel))
+                    }
+                    VisualStyle.LOW_POLY_3D -> {
+                        drawPath(facet, Color.White.copy(alpha = (if (dark) 0.11f else 0.24f) * alpha))
+                        drawPath(lowerFacet, palette.shadowColor.copy(alpha = (if (dark) 0.22f else 0.13f) * alpha))
+                    }
+                    VisualStyle.CARTOON -> {
+                        drawRect(sheen)
+                        val inset = 2f * density
+                        drawRoundRect(edge, Offset(inset, inset),
+                            Size(w - 2 * inset, h - 2 * inset),
+                            CornerRadius((radius - inset).coerceAtLeast(0f)),
+                            style = Stroke(1.25f * density))
+                    }
+                }
+            }
+            drawContent()
+        }
+    }
+}

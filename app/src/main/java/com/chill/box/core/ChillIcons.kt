@@ -75,7 +75,9 @@ enum class ChillIconType {
     BLUETOOTH,
     LANGUAGE,
     USER_EDIT,
-    FOX_ASSISTANT
+    FOX_ASSISTANT,
+    NETWORK_PLAY,
+    CLOUD
 }
 
 /**
@@ -153,7 +155,9 @@ fun splitIconAndLabel(raw: String): Pair<ChillIconType?, String> {
         "🔵" to ChillIconType.BLUETOOTH,
         "🌐" to ChillIconType.LANGUAGE,
         "👤" to ChillIconType.USER_EDIT,
-        "🦊" to ChillIconType.FOX_ASSISTANT
+        "🦊" to ChillIconType.FOX_ASSISTANT,
+        "☁️" to ChillIconType.CLOUD,
+        "☁" to ChillIconType.CLOUD
     )
     for ((prefix, iconType) in mapping) {
         if (trimmed == prefix) return iconType to ""
@@ -915,6 +919,93 @@ fun ChillVectorIcon(
                 drawCircle(Color.White, radius = s * 0.055f, center = Offset(cx - s * 0.12f, cy - s * 0.02f))
                 drawCircle(Color.White, radius = s * 0.055f, center = Offset(cx + s * 0.12f, cy - s * 0.02f))
                 drawCircle(primary, radius = s * 0.055f, center = Offset(cx, cy + s * 0.18f))
+            }
+
+            ChillIconType.NETWORK_PLAY -> {
+                // Crisp Multiplayer Network icon: two colored player silhouettes + glowing signal waves above
+                val p1Col = if (palette.isHighContrast) accentCol else Color(0xFF38BDF8)
+                val p2Col = if (palette.isHighContrast) Color(0xFFFFEA00) else Color(0xFFFFCA28)
+                val waveCol = if (palette.isHighContrast) primary else palette.accentSage
+
+                // Wireless network signal arcs at top center
+                val waveCenterY = cy - s * 0.04f
+                drawCircle(waveCol, radius = sw * 0.62f, center = Offset(cx, waveCenterY - s * 0.06f))
+                drawArc(
+                    color = waveCol,
+                    startAngle = -138f,
+                    sweepAngle = 96f,
+                    useCenter = false,
+                    topLeft = Offset(cx - s * 0.21f, waveCenterY - s * 0.25f),
+                    size = Size(s * 0.42f, s * 0.42f),
+                    style = Stroke(sw * 0.82f, cap = cap)
+                )
+                drawArc(
+                    color = primary,
+                    startAngle = -138f,
+                    sweepAngle = 96f,
+                    useCenter = false,
+                    topLeft = Offset(cx - s * 0.34f, waveCenterY - s * 0.37f),
+                    size = Size(s * 0.68f, s * 0.68f),
+                    style = Stroke(sw * 0.78f, cap = cap)
+                )
+
+                // Left player (head + shoulders)
+                val lx = cx - s * 0.22f
+                val headY = cy + s * 0.06f
+                val headR = s * 0.115f
+                val bodyTop = cy + s * 0.20f
+                val bodyW = s * 0.30f
+                val bodyH = s * 0.18f
+                val leftBody = Path().apply {
+                    moveTo(lx - bodyW * 0.5f, bodyTop + bodyH)
+                    quadraticTo(lx - bodyW * 0.5f, bodyTop, lx, bodyTop)
+                    quadraticTo(lx + bodyW * 0.5f, bodyTop, lx + bodyW * 0.5f, bodyTop + bodyH)
+                    close()
+                }
+                drawPath(leftBody, color = p1Col)
+                drawPath(leftBody, color = primary, style = Stroke(sw * 0.68f, cap = cap, join = join))
+                drawCircle(p1Col, radius = headR, center = Offset(lx, headY))
+                drawCircle(primary, radius = headR, center = Offset(lx, headY), style = Stroke(sw * 0.68f))
+
+                // Right player (head + shoulders)
+                val rx = cx + s * 0.22f
+                val rightBody = Path().apply {
+                    moveTo(rx - bodyW * 0.5f, bodyTop + bodyH)
+                    quadraticTo(rx - bodyW * 0.5f, bodyTop, rx, bodyTop)
+                    quadraticTo(rx + bodyW * 0.5f, bodyTop, rx + bodyW * 0.5f, bodyTop + bodyH)
+                    close()
+                }
+                drawPath(rightBody, color = p2Col)
+                drawPath(rightBody, color = primary, style = Stroke(sw * 0.68f, cap = cap, join = join))
+                drawCircle(p2Col, radius = headR, center = Offset(rx, headY))
+                drawCircle(primary, radius = headR, center = Offset(rx, headY), style = Stroke(sw * 0.68f))
+            }
+
+            ChillIconType.CLOUD -> {
+                // Crisp vector cloud for Google Drive backup
+                val cloudFill = if (palette.isHighContrast) accentCol.copy(alpha = 0.25f) else palette.accentBlue.copy(alpha = 0.28f)
+                val cloud = Path().apply {
+                    moveTo(cx - s * 0.26f, cy + s * 0.22f)
+                    lineTo(cx + s * 0.28f, cy + s * 0.22f)
+                    cubicTo(
+                        cx + s * 0.42f, cy + s * 0.22f,
+                        cx + s * 0.42f, cy - s * 0.04f,
+                        cx + s * 0.24f, cy - s * 0.05f
+                    )
+                    cubicTo(
+                        cx + s * 0.22f, cy - s * 0.28f,
+                        cx - s * 0.08f, cy - s * 0.30f,
+                        cx - s * 0.14f, cy - s * 0.08f
+                    )
+                    cubicTo(
+                        cx - s * 0.36f, cy - s * 0.08f,
+                        cx - s * 0.40f, cy + s * 0.22f,
+                        cx - s * 0.26f, cy + s * 0.22f
+                    )
+                    close()
+                }
+                drawPath(cloud, color = cloudFill)
+                drawPath(cloud, color = primary, style = Stroke(sw * 0.82f, cap = cap, join = join))
             }
         }
     }

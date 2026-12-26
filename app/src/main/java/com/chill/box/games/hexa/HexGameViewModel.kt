@@ -1,12 +1,16 @@
 package com.chill.box.games.hexa
 
+import com.chill.box.core.CampaignDialogEvent
 import android.app.Application
+import com.chill.box.core.FoxMoves
 import android.content.Context
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.chill.box.core.ChillSoundEngine
 import com.chill.box.core.HubSettingsViewModel
 import com.chill.box.core.t
+import com.chill.box.core.CampaignProgressStore
+import com.chill.box.core.CampaignTrack
 import com.chill.box.core.TileColor
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
@@ -16,15 +20,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import org.json.JSONArray
-import org.json.JSONObject
 import kotlin.random.Random
 
 class HexGameViewModel(app: Application) : AndroidViewModel(app) {
-
-    companion object {
-        private const val MAX_LEADERBOARD_ENTRIES = 10
-    }
 
     private val prefs = app.getSharedPreferences("chill_hex_prefs_v3", Context.MODE_PRIVATE)
     private val hubSettingsPrefs = app.getSharedPreferences("chillbox_settings", Context.MODE_PRIVATE)
@@ -105,8 +103,6 @@ class HexGameViewModel(app: Application) : AndroidViewModel(app) {
             moveCount = prefs.getInt("move_count", 3),
             refreshCount = prefs.getInt("refresh_count", 3),
 
-            classicRecords = loadClassicRecords(),
-            lastPlayerName = (hubSettingsPrefs.getString("player_name", "") ?: "").ifBlank { prefs.getString("last_player_name", "") ?: "" },
             menuClassicLevel = initialClassicLevel,
             menuClassicTotalScore = prefs.getInt("classic_total_score", 0),
             menuInfinityCurrentScore = prefs.getInt("infinity_score", 0)
@@ -119,6 +115,8 @@ class HexGameViewModel(app: Application) : AndroidViewModel(app) {
     private var reactionJob: Job? = null
     private var duelRng: Random? = null
     private var bannerJob: Job? = null
+    private val campaignStore = CampaignProgressStore(prefs, CampaignTrack.HEXA_CLASSIC)
+    private var attemptFailRecorded = false
 
     // --- NAVIGATION BETWEEN MENU & MODES ---
 
@@ -137,7 +135,7 @@ class HexGameViewModel(app: Application) : AndroidViewModel(app) {
         reactionJob?.cancel()
         val rng = Random(seed)
         duelRng = rng
-        val cfg = LevelRepository.getLevel(15, HexGameMode.CLASSIC)
+        val cfg = LevelRepository.getDuelLevel()
         currentConfig = cfg
         val board = buildInitialBoard(cfg, rng)
         val tray = generateTray(rng)
@@ -159,7 +157,6 @@ class HexGameViewModel(app: Application) : AndroidViewModel(app) {
                 isAnimating = false,
                 isLevelCompleted = false,
                 isGameOver = false,
-                pendingRecordPrompt = null,
                 flyingTiles = emptyList(),
                 clearingTiles = emptyList(),
                 stackPulses = emptyList(),
@@ -170,13 +167,30 @@ class HexGameViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun openMode(mode: HexGameMode) {
+        if (duelRng != null) {
+            _uiState.update { state ->
+                state.copy(
+                    hammerCount = prefs.getInt("hammer_count", 3),
+                    moveCount = prefs.getInt("move_count", 3),
+                    refreshCount = prefs.getInt("refresh_count", 3)
+                )
+            }
+        }
         duelRng = null
         reactionJob?.cancel()
-        _uiState.update { it.copy(pendingRecordPrompt = null, rewardBannerText = null) }
+        _uiState.update { it.copy(rewardBannerText = null) }
         if (mode == HexGameMode.CLASSIC) {
             if (!restoreClassicSession()) {
                 val lvl = prefs.getInt("classic_level_number", 1).coerceIn(1, LevelRepository.TOTAL_LEVELS)
                 startClassicLevel(lvl, resetRunTotal = false)
+            }
+            val openEvent = campaignStore.onModeOpened(_uiState.value.levelNumber)
+            val snap = campaignStore.read()
+            _uiState.update {
+                it.copy(
+                    campaignDialog = openEvent,
+                    inSkippedCleanup = snap.inSkippedCleanup
+                )
             }
         } else {
             if (!restoreInfinitySession()) {
@@ -194,7 +208,7 @@ class HexGameViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun triggerPendingReactionsIfNeeded() {
         val st = _uiState.value
-        if (st.isLevelCompleted || st.pendingRecordPrompt != null) return
+        if (st.isLevelCompleted) return
         if (!hasPendingBoardReactions(st.board)) return
 
         _uiState.update { it.copy(isAnimating = true, isGameOver = false) }
@@ -208,6 +222,7 @@ class HexGameViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun saveBeforeExit() {
+        if (duelRng != null) return
         if (_uiState.value.screen == HexSubScreen.GAME) {
             saveCurrentModeSession()
         } else {
@@ -225,7 +240,6 @@ class HexGameViewModel(app: Application) : AndroidViewModel(app) {
                 screen = HexSubScreen.MENU,
                 isAnimating = false,
                 activeBooster = null,
-                pendingRecordPrompt = null,
                 flyingTiles = emptyList(),
                 clearingTiles = emptyList(),
                 stackPulses = emptyList(),
@@ -241,8 +255,9 @@ class HexGameViewModel(app: Application) : AndroidViewModel(app) {
 
     // --- PERSISTENCE (INDEPENDENT FOR CLASSIC AND INFINITY) ---
 
-    private fun saveSharedStats() {
-        val st = _uiState.value
+    private fun saveSharedStats() = sharedStatsEditor(_uiState.value).apply()
+
+    private fun sharedStatsEditor(st: HexUiState) =
         prefs.edit()
             .putInt("coins", st.coins)
             .putInt("hammer_count", st.hammerCount)
@@ -250,17 +265,15 @@ class HexGameViewModel(app: Application) : AndroidViewModel(app) {
             .putInt("refresh_count", st.refreshCount)
             .putInt("classic_max_unlocked", st.maxUnlockedLevel)
             .putInt("infinity_best_score", st.infinityBestScore)
-            .apply()
-    }
 
     private fun saveCurrentModeSession() {
-        saveSharedStats()
+        if (duelRng != null) return
         val st = _uiState.value
         val boardSerialized = serializeBoard(boardWithLandedInFlightTiles(st))
         val traySerialized = serializeTray(st.tray)
 
         if (st.mode == HexGameMode.CLASSIC) {
-            prefs.edit()
+            sharedStatsEditor(st)
                 .putInt("classic_level_number", st.levelNumber)
                 .putInt("classic_score", st.score)
                 .putInt("classic_total_score", st.classicTotalScore)
@@ -269,9 +282,8 @@ class HexGameViewModel(app: Application) : AndroidViewModel(app) {
                 .putBoolean("classic_completed", st.isLevelCompleted)
                 .apply()
         } else {
-            prefs.edit()
+            sharedStatsEditor(st)
                 .putInt("infinity_score", st.infinityScore)
-                .putInt("infinity_best_score", st.infinityBestScore)
                 .putInt("infinity_last_milestone", st.infinityLastMilestone)
                 .putString("infinity_board", boardSerialized)
                 .putString("infinity_tray", traySerialized)
@@ -338,8 +350,12 @@ class HexGameViewModel(app: Application) : AndroidViewModel(app) {
             val savedCompleted = prefs.getBoolean("classic_completed", false)
 
             currentConfig = LevelRepository.getLevel(savedLevel, HexGameMode.CLASSIC)
-            val parsedBoard = parseBoard(boardStr, currentConfig.cells.size) ?: return false
+            val savedBoard = parseBoard(boardStr, currentConfig.cells.size) ?: return false
+            val parsedBoard = applyCampaignUnlocks(savedBoard, currentConfig.cells, savedScore)
             val parsedTray = parseTray(trayStr)
+            // Existing colors must stay available until this attempt ends.
+            val savedColors = parsedBoard.values.flatMap { it.stack } + parsedTray.filterNotNull().flatten()
+            currentConfig = currentConfig.copy(availableColors = (currentConfig.availableColors + savedColors).distinct())
             val hasEmptyOpen = parsedBoard.values.any { !it.isLocked && it.stack.isEmpty() }
 
             _uiState.update { st ->
@@ -411,121 +427,11 @@ class HexGameViewModel(app: Application) : AndroidViewModel(app) {
         }.getOrDefault(false)
     }
 
-    // --- CLASSIC LEADERBOARD ---
-
-    private fun loadClassicRecords(): List<ClassicRecord> {
-        val json = prefs.getString("classic_leaderboard_json", null) ?: return emptyList()
-        return runCatching {
-            val arr = JSONArray(json)
-            buildList {
-                for (i in 0 until arr.length()) {
-                    val obj = arr.getJSONObject(i)
-                    add(
-                        ClassicRecord(
-                            id = obj.optLong("id", i.toLong()),
-                            playerName = obj.optString("name", t("Игрок", "Player")),
-                            score = obj.optInt("score", 0),
-                            levelReached = obj.optInt("level", 1),
-                            timestamp = obj.optLong("ts", 0L)
-                        )
-                    )
-                }
-            }.sortedWith(compareByDescending<ClassicRecord> { it.score }.thenByDescending { it.levelReached })
-                .take(MAX_LEADERBOARD_ENTRIES)
-        }.getOrDefault(emptyList())
-    }
-
-    private fun saveClassicRecords(records: List<ClassicRecord>) {
-        val arr = JSONArray()
-        records.forEach { r ->
-            arr.put(
-                JSONObject().apply {
-                    put("id", r.id)
-                    put("name", r.playerName)
-                    put("score", r.score)
-                    put("level", r.levelReached)
-                    put("ts", r.timestamp)
-                }
-            )
-        }
-        prefs.edit().putString("classic_leaderboard_json", arr.toString()).apply()
-    }
-
-    fun calculateClassicRank(score: Int, records: List<ClassicRecord> = _uiState.value.classicRecords): Int? {
-        if (score <= 0) return null
-        val betterCount = records.count { it.score >= score }
-        val rank = betterCount + 1
-        return if (rank <= MAX_LEADERBOARD_ENTRIES) rank else null
-    }
-
-    private fun maybePromptClassicRecord(restartAfterSave: Boolean, restartFromLevel1: Boolean): Boolean {
-        val st = _uiState.value
-        if (st.mode != HexGameMode.CLASSIC) return false
-        val rank = calculateClassicRank(st.classicTotalScore, st.classicRecords) ?: return false
-        _uiState.update {
-            it.copy(
-                pendingRecordPrompt = PendingRecordPrompt(
-                    score = st.classicTotalScore,
-                    levelReached = st.levelNumber,
-                    rank = rank,
-                    restartAfterSave = restartAfterSave,
-                    restartFromLevel1 = restartFromLevel1
-                )
-            )
-        }
-        return true
-    }
-
-    fun submitClassicRecordName(rawName: String) {
-        val prompt = _uiState.value.pendingRecordPrompt ?: return
-        val cleanName = rawName.trim().ifEmpty { t("Игрок", "Player") }.take(20)
-        val newRecord = ClassicRecord(
-            id = System.currentTimeMillis(),
-            playerName = cleanName,
-            score = prompt.score,
-            levelReached = prompt.levelReached,
-            timestamp = System.currentTimeMillis()
-        )
-        val updated = (_uiState.value.classicRecords + newRecord)
-            .sortedWith(compareByDescending<ClassicRecord> { it.score }.thenByDescending { it.levelReached })
-            .take(MAX_LEADERBOARD_ENTRIES)
-
-        saveClassicRecords(updated)
-        prefs.edit().putString("last_player_name", cleanName).apply()
-
-        _uiState.update {
-            it.copy(
-                classicRecords = updated,
-                lastPlayerName = cleanName,
-                pendingRecordPrompt = null,
-                highlightedRecordId = newRecord.id,
-                showLeaderboardAfterSave = true
-            )
-        }
-
-        if (prompt.restartAfterSave) {
-            val targetLevel = if (prompt.restartFromLevel1) 1 else _uiState.value.levelNumber
-            startClassicLevel(targetLevel, resetRunTotal = true)
-        }
-    }
-
-    fun dismissClassicRecordPrompt() {
-        val prompt = _uiState.value.pendingRecordPrompt ?: return
-        _uiState.update { it.copy(pendingRecordPrompt = null) }
-        if (prompt.restartAfterSave) {
-            val targetLevel = if (prompt.restartFromLevel1) 1 else _uiState.value.levelNumber
-            startClassicLevel(targetLevel, resetRunTotal = true)
-        }
-    }
-
-    fun consumeShowLeaderboardAfterSave() {
-        _uiState.update { it.copy(showLeaderboardAfterSave = false) }
-    }
-
     // --- LEVEL / SESSION LIFECYCLE ---
 
     fun startClassicLevel(levelNumber: Int, resetRunTotal: Boolean) {
         reactionJob?.cancel()
+        attemptFailRecorded = false
         val clamped = levelNumber.coerceIn(1, LevelRepository.TOTAL_LEVELS)
         currentConfig = LevelRepository.getLevel(clamped, HexGameMode.CLASSIC)
 
@@ -557,7 +463,11 @@ class HexGameViewModel(app: Application) : AndroidViewModel(app) {
                 isAnimating = false,
                 isLevelCompleted = false,
                 isGameOver = false,
-                rewardBannerText = null
+                rewardBannerText = null,
+                campaignDialog = null,
+                nextCampaignLevel = null,
+                pendingCampaignEvent = null,
+                inSkippedCleanup = campaignStore.read().inSkippedCleanup
             )
         }
         saveCurrentModeSession()
@@ -608,29 +518,134 @@ class HexGameViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun nextClassicLevel() {
-        val cur = _uiState.value.levelNumber
-        if (cur >= LevelRepository.TOTAL_LEVELS) {
-            if (!maybePromptClassicRecord(restartAfterSave = true, restartFromLevel1 = true)) {
-                startClassicLevel(1, resetRunTotal = true)
+        val st = _uiState.value
+        val pendingEv = st.pendingCampaignEvent
+        if (pendingEv != null) {
+            _uiState.update {
+                it.copy(
+                    isLevelCompleted = false,
+                    pendingCampaignEvent = null,
+                    campaignDialog = pendingEv
+                )
             }
+            return
+        }
+        val plannedNext = st.nextCampaignLevel
+        if (plannedNext != null) {
+            startClassicLevel(plannedNext, resetRunTotal = false)
+            return
+        }
+        val cur = st.levelNumber
+        if (cur >= LevelRepository.TOTAL_LEVELS) {
+            startClassicLevel(1, resetRunTotal = true)
         } else {
             startClassicLevel(cur + 1, resetRunTotal = false)
         }
     }
 
     fun finishClassicRunAndRestart() {
-        if (!maybePromptClassicRecord(restartAfterSave = true, restartFromLevel1 = false)) {
-            startClassicLevel(_uiState.value.levelNumber, resetRunTotal = true)
-        }
+        startClassicLevel(_uiState.value.levelNumber, resetRunTotal = true)
     }
 
     fun restartCurrent() {
         val st = _uiState.value
         if (st.mode == HexGameMode.CLASSIC) {
+            if (duelRng == null && !st.isLevelCompleted && !attemptFailRecorded) {
+                attemptFailRecorded = true
+                val offer = campaignStore.recordFailedAttempt(st.levelNumber)
+                if (offer != null) {
+                    _uiState.update { it.copy(campaignDialog = offer) }
+                    return
+                }
+            }
             finishClassicRunAndRestart()
         } else {
             startInfinitySession()
         }
+    }
+
+    fun acceptCampaignSkip() {
+        val cur = _uiState.value.levelNumber
+        val offerCost = (_uiState.value.campaignDialog as? CampaignDialogEvent.OfferSkip)?.costStars
+            ?: com.chill.box.core.SKIP_OFFER_COST_STARS
+        if (!spendFromStarBank(offerCost)) {
+            _uiState.update {
+                it.copy(
+                    rewardBannerText = t(
+                        "Нужно $offerCost ⭐ для пропуска. Загляни в другие игры или за подарком дня!",
+                        "Need $offerCost ⭐ to skip. Earn stars in other games or claim your daily gift!"
+                    )
+                )
+            }
+            return
+        }
+        val (nextLvl, revealEv) = campaignStore.acceptSkipLevel(cur)
+        val unlocked = maxOf(_uiState.value.maxUnlockedLevel, nextLvl.coerceIn(1, LevelRepository.TOTAL_LEVELS))
+        if (revealEv != null) {
+            _uiState.update {
+                it.copy(
+                    maxUnlockedLevel = unlocked,
+                    isGameOver = false,
+                    campaignDialog = revealEv,
+                    inSkippedCleanup = true
+                )
+            }
+            saveCurrentModeSession()
+        } else {
+            _uiState.update { it.copy(maxUnlockedLevel = unlocked) }
+            startClassicLevel(nextLvl, resetRunTotal = false)
+        }
+    }
+
+    fun declineCampaignSkip() {
+        val cur = _uiState.value.levelNumber
+        campaignStore.declineSkipOffer(cur)
+        _uiState.update { it.copy(campaignDialog = null) }
+        finishClassicRunAndRestart()
+    }
+
+    fun startSkippedCleanupLevel(levelNumber: Int) {
+        val unlocked = maxOf(_uiState.value.maxUnlockedLevel, levelNumber.coerceIn(1, LevelRepository.TOTAL_LEVELS))
+        _uiState.update { it.copy(maxUnlockedLevel = unlocked, campaignDialog = null, inSkippedCleanup = true) }
+        startClassicLevel(levelNumber, resetRunTotal = false)
+    }
+
+    fun skipSkippedQueue() {
+        val snap = campaignStore.read()
+        val hasUpdate = campaignStore.hasNewUpdateAvailable(LevelRepository.TOTAL_LEVELS)
+        if (hasUpdate) {
+            campaignStore.acknowledgeUpdateContent(LevelRepository.TOTAL_LEVELS)
+            val nextLvl = (snap.attemptLevel + 1).coerceIn(1, LevelRepository.TOTAL_LEVELS)
+            _uiState.update { it.copy(campaignDialog = null, inSkippedCleanup = false) }
+            startClassicLevel(nextLvl, resetRunTotal = false)
+        } else {
+            campaignStore.markContentExhaustedNotified(LevelRepository.TOTAL_LEVELS)
+            _uiState.update {
+                it.copy(
+                    campaignDialog = CampaignDialogEvent.NoMoreLevelsFox(
+                        track = CampaignTrack.HEXA_CLASSIC,
+                        skippedCount = snap.skippedLevels.size
+                    )
+                )
+            }
+        }
+    }
+
+    fun acceptNewLevels(resumeLevel: Int) {
+        val clamped = resumeLevel.coerceIn(1, LevelRepository.TOTAL_LEVELS)
+        val unlocked = maxOf(_uiState.value.maxUnlockedLevel, clamped)
+        _uiState.update { it.copy(maxUnlockedLevel = unlocked, campaignDialog = null) }
+        if (clamped != _uiState.value.levelNumber || _uiState.value.isLevelCompleted) {
+            startClassicLevel(clamped, resetRunTotal = false)
+        } else {
+            saveCurrentModeSession()
+        }
+    }
+
+    fun replayCampaignFromStart() {
+        campaignStore.resetForReplayFromLevel1()
+        _uiState.update { it.copy(campaignDialog = null, pendingCampaignEvent = null, nextCampaignLevel = null) }
+        startClassicLevel(1, resetRunTotal = true)
     }
 
 
@@ -674,7 +689,7 @@ class HexGameViewModel(app: Application) : AndroidViewModel(app) {
 
     fun placeTrayStack(slotIndex: Int, target: HexCoord) {
         val state = _uiState.value
-        if (state.isAnimating || state.isGameOver || state.isLevelCompleted || state.pendingRecordPrompt != null) return
+        if (state.isAnimating || state.isGameOver || state.isLevelCompleted) return
         val stack = state.tray.getOrNull(slotIndex) ?: return
         val cell = state.board[target] ?: return
         if (cell.isLocked || cell.stack.isNotEmpty()) return
@@ -695,9 +710,13 @@ class HexGameViewModel(app: Application) : AndroidViewModel(app) {
         }
 
         reactionJob = viewModelScope.launch {
-            resolveBoardReactions(recentlyTouched = setOf(target))
+            val reactions = resolveBoardReactions(recentlyTouched = setOf(target))
             refillTrayIfEmpty()
             checkEndConditions()
+            val result = _uiState.value
+            if (!result.isLevelCompleted && !result.isGameOver) {
+                sharedHubVm?.foxPraise?.offer(FoxMoves.stacks(reactions))
+            }
             _uiState.update { it.copy(isAnimating = false) }
             saveCurrentModeSession()
         }
@@ -707,7 +726,7 @@ class HexGameViewModel(app: Application) : AndroidViewModel(app) {
 
     fun onBoosterClicked(type: BoosterType) {
         val state = _uiState.value
-        if (state.isAnimating || state.pendingRecordPrompt != null) return
+        if (state.isAnimating) return
         val price = LevelRepository.BOOSTER_PRICE
 
         when (type) {
@@ -771,6 +790,16 @@ class HexGameViewModel(app: Application) : AndroidViewModel(app) {
                 )
             }
         }
+    }
+
+    fun dismissGameOverForBooster() {
+        _uiState.update {
+            it.copy(
+                isGameOver = false,
+                activeBooster = null
+            )
+        }
+        showRewardBanner(t("⚡ Выбери бустер снизу!", "⚡ Pick a booster below!"))
     }
 
     fun applyHammer(coord: HexCoord) {
@@ -853,7 +882,7 @@ class HexGameViewModel(app: Application) : AndroidViewModel(app) {
 
     // --- CORE MERGE & CLEAR ENGINE (CONNECTED COMPONENT COLLECTOR) ---
 
-    private suspend fun resolveBoardReactions(recentlyTouched: Set<HexCoord>) {
+    private suspend fun resolveBoardReactions(recentlyTouched: Set<HexCoord>): Int {
         var priorityCoords = recentlyTouched
         var comboChain = 0
 
@@ -902,6 +931,7 @@ class HexGameViewModel(app: Application) : AndroidViewModel(app) {
 
             priorityCoords = bestComponent.toSet()
         }
+        return comboChain
     }
 
     private fun findSameColorComponents(board: Map<HexCoord, HexCell>): List<List<HexCoord>> {
@@ -1148,8 +1178,8 @@ class HexGameViewModel(app: Application) : AndroidViewModel(app) {
                     if (cur.mode == HexGameMode.CLASSIC) {
                         cur.copy(
                             score = newScore,
-                            classicTotalScore = cur.classicTotalScore + 1,
-                                                        board = newBoard,
+                            classicTotalScore = cur.classicTotalScore + if (duelRng == null) 1 else 0,
+                            board = newBoard,
                             clearingTiles = cur.clearingTiles + effect
                         )
                     } else {
@@ -1183,7 +1213,6 @@ class HexGameViewModel(app: Application) : AndroidViewModel(app) {
                     }
                 }
 
-                addToStarBank(1)
                 val activeEffect = launchedEffect ?: return@coroutineScope
 
                 if (unlockedCoords.isNotEmpty()) {
@@ -1211,7 +1240,7 @@ class HexGameViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
 
-        val st = _uiState.value
+        addToStarBank(count / 5)
         sharedSound?.playClearPop(isSoundOn(), isHapticOn())
         delay(25L)
     }
@@ -1227,7 +1256,17 @@ class HexGameViewModel(app: Application) : AndroidViewModel(app) {
         val st = _uiState.value
         if (st.mode == HexGameMode.CLASSIC && st.score >= st.targetScore) {
             sharedSound?.playVictoryChime(isSoundOn(), isHapticOn())
-            val nextUnlocked = (st.levelNumber + 1).coerceAtMost(LevelRepository.TOTAL_LEVELS)
+            if (duelRng != null) {
+                _uiState.update { it.copy(isLevelCompleted = true) }
+                return
+            }
+            attemptFailRecorded = false
+            val wasSkipped = campaignStore.isLevelInSkippedQueue(st.levelNumber) || st.inSkippedCleanup
+            if (wasSkipped) {
+                addToStarBank(if (st.levelNumber % 20 == 0) 36 else 18)
+            }
+            val plan = campaignStore.onLevelCompleted(st.levelNumber)
+            val nextUnlocked = (plan.nextLevel ?: (st.levelNumber + 1)).coerceIn(1, LevelRepository.TOTAL_LEVELS)
             val isMilestone = st.levelNumber % 20 == 0
             _uiState.update {
                 it.copy(
@@ -1235,7 +1274,10 @@ class HexGameViewModel(app: Application) : AndroidViewModel(app) {
                     maxUnlockedLevel = maxOf(it.maxUnlockedLevel, nextUnlocked),
                     hammerCount = it.hammerCount + (if (it.levelNumber % 3 == 1) 1 else 0) + (if (isMilestone) 1 else 0),
                     moveCount = it.moveCount + if (it.levelNumber % 3 == 2) 1 else 0,
-                    refreshCount = it.refreshCount + if (it.levelNumber % 3 == 0) 1 else 0
+                    refreshCount = it.refreshCount + if (it.levelNumber % 3 == 0) 1 else 0,
+                    nextCampaignLevel = plan?.nextLevel,
+                    pendingCampaignEvent = plan.event,
+                    inSkippedCleanup = campaignStore.read().inSkippedCleanup
                 )
             }
             return
@@ -1244,7 +1286,18 @@ class HexGameViewModel(app: Application) : AndroidViewModel(app) {
         val hasEmptyOpenCell = st.board.values.any { !it.isLocked && it.stack.isEmpty() }
         if (!hasEmptyOpenCell) {
             sharedSound?.playDeadlock(isSoundOn(), isHapticOn())
-            _uiState.update { it.copy(isGameOver = true) }
+            val skipOffer = if (duelRng == null && st.mode == HexGameMode.CLASSIC && !attemptFailRecorded) {
+                attemptFailRecorded = true
+                campaignStore.recordFailedAttempt(st.levelNumber)
+            } else {
+                null
+            }
+            _uiState.update {
+                it.copy(
+                    isGameOver = true,
+                    campaignDialog = skipOffer ?: it.campaignDialog
+                )
+            }
         }
     }
 
@@ -1312,10 +1365,9 @@ class HexGameViewModel(app: Application) : AndroidViewModel(app) {
         val topColor = allowedTops.random(rng)
         val stack = mutableListOf<TileColor>()
 
-        // 85% of starter stacks have 2–3 layered colors so unpacking requires strategy from move 1
         val otherColors = palette.filterNot { it == topColor }.shuffled(rng)
-        if (otherColors.isNotEmpty() && rng.nextFloat() < 0.85f) {
-            val extraLayers = if (otherColors.size >= 2 && rng.nextFloat() < 0.40f) 2 else 1
+        if (otherColors.isNotEmpty() && rng.nextFloat() < currentConfig.starterMixedChance) {
+            val extraLayers = if (currentConfig.maxColorsPerStack >= 3 && otherColors.size >= 2 && rng.nextFloat() < .40f) 2 else 1
             for (i in 0 until extraLayers) {
                 repeat(rng.nextInt(1, 3)) { stack.add(otherColors[i]) }
             }

@@ -63,8 +63,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
 
 object ChillVersionInfo {
-    const val CURRENT_VERSION_CODE = 40
-    const val CURRENT_VERSION_NAME = "2.9.9"
+    const val CURRENT_VERSION_CODE = 82
+    const val CURRENT_VERSION_NAME = "3.0.41"
 }
 
 data class ChangelogEntry(
@@ -76,6 +76,277 @@ data class ChangelogEntry(
 )
 
 val CHILL_CHANGELOG: List<ChangelogEntry> = listOf(
+    ChangelogEntry(82, "3.0.41", "Бустеры и баланс звёзд", "Декабрь 2026", listOf("Пересчитали цены и награды, обновили иконки бустеров и убрали отмену хода.", "В «Стрелках» три ошибки перезапускают уровень. В «Три в ряд» бонусный самоцвет срабатывает по тапу.")),
+    ChangelogEntry(81, "3.0.40", "Подарок из любой игры", "Декабрь 2026", listOf("Счётчик звёзд открывает доступный подарок отовсюду. После получения открывается прогресс, а полосы режимов без уровней заполнены целиком.")),
+    ChangelogEntry(80, "3.0.39", "Прогресс под рукой", "Декабрь 2026", listOf("Счётчик звёзд открывает прогресс во всех играх. Шкалы есть у каждого режима.")),
+    ChangelogEntry(79, "3.0.38", "Компактный прогресс", "Декабрь 2026", listOf("Карточки игр собраны в сетку, а в заголовках появились тематические иконки.")),
+    ChangelogEntry(78, "3.0.37", "Мой прогресс", "Декабрь 2026", listOf("Когда ежедневный подарок уже забран, счётчик звёзд открывает прогресс всех восьми игр.")),
+    ChangelogEntry(77, "3.0.36", "Точный номер уровня", "Декабрь 2026", listOf("Лисёнок отличает пройденный уровень от следующего. Прогресс одиночной игры сохраняется отдельно от дуэлей.")),
+    ChangelogEntry(76, "3.0.35", "Плавный старт кампаний", "Декабрь 2026", listOf("Сложность «Колб», «Стрелок», «Раскопок» и «Льда» растёт позже. Новые колбы строятся от готового решения.")),
+    ChangelogEntry(75, "3.0.34", "Плавнее в Гекса-стопках", "Декабрь 2026", listOf("Ранние уровни начинают с меньшим числом цветов и замков. Сложность растёт постепенно по всей кампании.")),
+    ChangelogEntry(74, "3.0.33", "Золотая кнопка кофе", "Декабрь 2026", listOf("Кнопка «Угостить автора кофе» золотая во всех темах. Экран Freedom Bank использует активную палитру и стиль.")),
+    ChangelogEntry(73, "3.0.32", "Игровые материалы", "Декабрь 2026", listOf("Обновлён внешний вид шести оставшихся игр: блоков, стрелок, числовых плиток, шаров, самоцветов и гекса-стопок.")),
+    ChangelogEntry(72, "3.0.31", "Блоки и колбы", "Декабрь 2026", listOf("Новые материалы блоков и лотка, более тонкие блики стекла и чёткие границы жидкости.")),
+    ChangelogEntry(71, "3.0.30", "Обновление интерфейса", "Декабрь 2026", listOf("У карточек и кнопок спокойнее освещение. Эмаль, пиксельные фаски и грани теперь лучше различаются.")),
+    ChangelogEntry(70, "3.0.29", "Понятные бустеры", "Декабрь 2026", listOf("Подписи бустеров объясняют их назначение. Кнопка «Угостить автора кофе» использует цвета и форму текущей темы.")),
+    ChangelogEntry(69, "3.0.28", "Поддержка автора", "Декабрь 2026", listOf("В настройках новая кнопка, которая открывает отдельный экран с карточкой Freedom Bank.")),
+    ChangelogEntry(68, "3.0.27", "Новогодний ChillBox", "Декабрь 2026", listOf("Карточка Freedom Bank открывается из настроек. Добавлены зимние украшения и исправлен выбор тарифа Premium.")),
+    ChangelogEntry(
+        67,
+        "3.0.26",
+        "Фиксы компиляции CampaignProgression, SeasonalEvent и HexGameViewModel",
+        "Декабрь 2026",
+        listOf(
+            "Исправлен вызов записи в CampaignProgressStore (writeBatch вместо kv.edit()).",
+            "Убран лишний параметр style из drawLine() в SeasonalEvent.kt.",
+            "В HexGameViewModel.kt заменено несуществующее поле highestCompletedLevel на attemptLevel."
+        )
+    ),
+    ChangelogEntry(
+        66,
+        "3.0.25",
+        "Временный праздничный слой (Новый год, весна, осень)",
+        "Декабрь 2026",
+        listOf(
+            "Добавлен съёмный слой праздничного оформления (SeasonalEvent.kt): гирлянда, ёлочка в углу, иней и снег на заставке и поверх всех 4 стилей без переписывания тем.",
+            "Календарь автоматически включает новогодний режим с 15 декабря по 15 января и легко отключается после праздников."
+        )
+    ),
+    ChangelogEntry(
+        65,
+        "3.0.24",
+        "Разгрузка слабых GPU: отключение шейдеров и теней в ECO",
+        "Декабрь 2026",
+        listOf(
+            "В профиле ECO отключены нативные AGSL-шейдеры (CRT, Ripple, Bloom) и лишние offscreen-тени .shadow() на кнопках и плавающем Лисёнке.",
+            "Убран лишний delay(25L) из цикла конфетти победы для более ровного тайминга кадров."
+        )
+    ),
+    ChangelogEntry(
+        64,
+        "3.0.23",
+        "Пропуск за 300 ⭐, очередь ×2 и экран Лисёнка при нехватке уровней",
+        "Декабрь 2026",
+        listOf(
+            "Пропуск уровня после 15 неудачных попыток стоит 300 ⭐ и оставляет уровень в скрытой очереди; при нехватке звёзд доступен подарок дня или совет заглянуть в другие игры.",
+            "После основной кампании открывается очередь отложенных уровней с двойными звёздами (×2) и кнопками «Играть» и «Пропустить».",
+            "При пропуске очереди: если апдейт вышел — продолжаем по старому циклу, если нет — смущённый Лисёнок обещает уведомление."
+        )
+    ),
+    ChangelogEntry(
+        63,
+        "3.0.22",
+        "Перестановка уровня «Бублик» в «Гекса-стопках»",
+        "Декабрь 2026",
+        listOf(
+            "Уровень «Бублик» (18 клеток с пустым центром) перенесён с 4-го места на 50-е (финал 1-й главы).",
+            "На 4-м месте теперь более открытое поле «Широкий кристалл» (23 клетки, 12 свободных на старте вместо 9) — старт кампании стал плавнее.",
+            "Все 200 полей кампании остаются уникальными и связными."
+        )
+    ),
+    ChangelogEntry(
+        62,
+        "3.0.21",
+        "Точные клики бустерами и стабильное вращение в «Гекса-стопках»",
+        "Декабрь 2026",
+        listOf(
+            "Исправлены бустеры «Молоток/Сброс» и «Перенос» в «Гекса-стопках»: попадание теперь рассчитывается по реальной высоте стопок, точному повёрнутому шестиугольнику и порядку перекрытия (спереди назад) — тап по верхушке высокой стопки больше не промахивается в клетку позади.",
+            "Зафиксирован масштаб, центр вращения и высота стопок в «Гекса-стопках» на любом угле 0°–360° — стол больше не «дышит» и не уезжает при повороте.",
+            "Основания стопок аккуратно посажены ровно на поверхность ячеек с компактной тенью, а траектории перелёта и угол блика синхронизированы с поворотом стола."
+        )
+    ),
+    ChangelogEntry(
+        61,
+        "3.0.20",
+        "Плоские кэшированные обои и фикс слоёв в «Гекса-стопках»",
+        "Декабрь 2026",
+        listOf(
+            "Исправлен порядок слоёв в «Гекса-стопках» — фоновые элементы больше никогда не наезжают поверх поля и стопок фишек.",
+            "Все фоновые обои всех 4 стилей (градиент, свечения и тематический фон) теперь один раз запекаются в лёгкую статическую картинку ImageBitmap — это убирает лишнюю нагрузку на GPU и ускоряет работу на бюджетных устройствах.",
+            "Фон стиля «Лоу-Поли 3D» переработан в спокойные плоские низкополигональные обои без навязчивых островов в центре экрана."
+        )
+    ),
+    ChangelogEntry(
+        60,
+        "3.0.19",
+        "Новый тур по приложению и два тарифа Premium (месяц и год)",
+        "Декабрь 2026",
+        listOf(
+            "Переработан тур по приложению: открывается главным обещанием «Никогда не будет рекламы», затем рассказывает об играх и возможностях и завершается карточкой фич Premium без указания цены в тексте и двумя кнопками — «Закрыть» и «Купить Premium».",
+            "В Google Play Billing подключена поддержка подписок SUBS с двумя тарифами: месячная (500 ₸ / 100 ₽ / $1.99) и годовая (4 500 ₸ / 900 ₽ / $20).",
+            "Из описательных текстов Premium убраны захардкоженные суммы — цены отображаются прямо на кнопках тарифов."
+        )
+    ),
+    ChangelogEntry(
+        59,
+        "3.0.18",
+        "Исправление анимации Лисёнка на заставке и окна «Угостить автора кофе»",
+        "Декабрь 2026",
+        listOf(
+            "Восстановлен битый 21-й кадр анимации Лисёнка на загрузочном экране (mascot_splash_anim.webp) — моргание мордочки полностью устранено.",
+            "Окно «Угостить автора кофе» перенесено на верхний корневой уровень MainActivity (LocalOpenCoffee) как встроенный overlay поверх Настроек без создания вложенных системных диалогов."
+        )
+    ),
+    ChangelogEntry(
+        58,
+        "3.0.17",
+        "Адаптация под узкие экраны, контрастный лёд и 15с таймаут в дуэлях",
+        "Декабрь 2026",
+        listOf(
+            "Кнопка настроек и все квадратные иконки HUD переведены на фиксированный размер requiredSize — на узких экранах (360dp, крупный шрифт) в «Гекса-стопках», «Три в ряд», хабе и лобби кнопки больше не сплющиваются и не обрезают заголовки.",
+            "Лёд на светлых темах в «Три в ряд» и заморозка в «Стрелках» стали высококонтрастными: насыщенный ледяной градиент, тёмно-синяя кайма и ледяные уголки поверх самоцветов (с отдельным маркером 2-го слоя).",
+            "В сетевых дуэлях (Wi-Fi, Bluetooth и Онлайн) добавлен 15-секундный таймаут при сворачивании приложения или обрыве связи с обратным отсчётом в HUD и автоматическим переподключением без мгновенного поражения."
+        )
+    ),
+    ChangelogEntry(
+        57,
+        "3.0.16",
+        "Удаление офлайн-рекордов и выбор имени после входа в Google",
+        "Декабрь 2026",
+        listOf(
+            "Офлайн-таблица рекордов и окно «Вот это рекорд!» полностью удалены из игры (и в бесплатной, и в Premium-версии) до запуска общих онлайн-рейтингов.",
+            "До регистрации в Google игрок остаётся безымянным — редактирование имени скрыто везде.",
+            "Сразу после успешного входа через Google открывается окно выбора имени игрока с защитой от нецензурной лексики и оскорблений (кириллица и латиница) и синхронизацией в Google Диск."
+        )
+    ),
+    ChangelogEntry(
+        56,
+        "3.0.15",
+        "Переименование города, фильтр мата и починка Wi-Fi дуэлей",
+        "Декабрь 2026",
+        listOf(
+            "В ChillTown добавлено переименование города (по нажатию на название в шапке или из Ратуши) с синхронизацией в Google Диск и подписью на открытке.",
+            "Встроен двуязычный фильтр нецензурной лексики и оскорблений (RU/EN, кириллица, латиница, транслит и замены цифр/символов) для названий города, комнат и имени игрока.",
+            "Исправлены локальные дуэли по Wi-Fi: добавлен MulticastLock, привязка сокетов к Wi-Fi сети в обход мобильного интернета и VPN, активный UDP-пинг с unicast-ответом, фиксированный порт 45679 (можно вводить только IP без порта), кнопка копирования IP и переподключение хоста."
+        )
+    ),
+    ChangelogEntry(
+        55,
+        "3.0.14",
+        "Исправление вёрстки окон ChillTown и документация роадмапа",
+        "Декабрь 2026",
+        listOf(
+            "Исправлено наслаивание и обрезка кнопок в окнах ChillTown: заголовок и нижняя панель с кнопкой «Закрыть» жёстко закреплены и отделены разделителями, добавлен плавный индикатор прокрутки.",
+            "В карточке постройки ChillTown мини-карта и портрет здания теперь размещаются рядом (а на планшете — в 2 колонки), поэтому все кнопки действий помещаются на экране без обрезки.",
+            "В окно подтверждения стройки кнопка «Подтвердить» вынесена в закреплённую нижнюю панель.",
+            "В проект вшиты файлы годового роадмапа и промптов обновлений (docs/ROADMAP.ru.md и docs/ROADMAP_PROMPTS.ru.md) с планом расширения зданий во втором полугодии."
+        )
+    ),
+    ChangelogEntry(
+        54,
+        "3.0.13",
+        "Полноэкранные Настройки и стабильное окно «Кофе автору»",
+        "Декабрь 2026",
+        listOf(
+            "Экран «Настройки» переведён из всплывающего диалога в полноценное обычное окно с верхним заголовком, удобной раскладкой для телефонов и планшетов и точными отступами от системной панели.",
+            "Окно «Угостить автора кофе» теперь открывается как стандартное всплывающее окно поверх обычного экрана настроек, с уведомлением при копировании номера карты."
+        )
+    ),
+    ChangelogEntry(
+        53,
+        "3.0.12",
+        "Стабильное открытие окна «Угостить автора кофе»",
+        "Декабрь 2026",
+        listOf(
+            "Исправлено мгновенное автозакрытие окна «Угостить автора кофе» при нажатии в настройках — теперь карточка открывается внутри того же окна без пересоздания системного диалога и не закрывается от остаточного касания."
+        )
+    ),
+    ChangelogEntry(
+        52,
+        "3.0.11",
+        "Бонус +3000 ⭐ за Premium, новая иконка сети и порядок в настройках",
+        "Декабрь 2026",
+        listOf(
+            "За оформление Premium теперь сразу начисляется приветственный подарок +3000 ⭐ в общую копилку.",
+            "Перерисован значок сетевой игры — вместо прежнего символа теперь понятная иконка двух игроков с волнами связи.",
+            "В настройках кнопка «Игрок» заменена на «Облако Google» — лишняя строка снизу убрана, и золотая кнопка «Угостить автора кофе» снова на виду."
+        )
+    ),
+    ChangelogEntry(
+        51,
+        "3.0.10",
+        "Фикс Чиллтауна, Ратуши и посадки в «Гекса-стопках»",
+        "Декабрь 2026",
+        listOf(
+            "Все окна ChillTown (Каталог 54 построек, Ратуша, Показатели, Альбом и В гости) переведены на встроенный overlay с нативным safeDrawingPadding — нижний край больше не уходит под навигацию, а вылеты при открытии Ратуши устранены.",
+            "Повышена потокобезопасность рендера и расчётов казны ChillTown.",
+            "В «Гекса-стопках» (включая Бесконечность) перетаскивание теперь примагничивается строго к свободным клеткам с увеличенной зоной захвата и ярким маячком поверх высоких стопок."
+        )
+    ),
+    ChangelogEntry(
+        50,
+        "3.0.9",
+        "Одинаковые кнопки, тупик с бустером и меню по «Назад»",
+        "Декабрь 2026",
+        listOf(
+            "Исправлена ошибка сборки окна настроек.",
+            "В каждой из 8 игр системная кнопка «Назад» открывает стилизованное окно с Лисёнком и двумя одинаковыми кнопками: «Заново» и «Выйти из игры».",
+            "При тупике во всех 8 играх показываются 3 одинаковые по размеру кнопки: «Бустер» (возврат на поле к бустерам), «Заново» и «Выйти из игры».",
+            "Локальная таблица рекордов полностью скрыта в бесплатной версии.",
+            "Иконки в кнопках бустеров заметно увеличены во всех играх."
+        )
+    ),
+    ChangelogEntry(
+        49,
+        "3.0.8",
+        "Полировка планшетного и альбомного режимов",
+        "Декабрь 2026",
+        listOf(
+            "Все окна (Настройки, Premium, Кофе, Чиллтаун, пропуск уровней и выбор поля) теперь учитывают системные отступы со всех 4 сторон — включая боковую панель навигации и вырез камеры в альбомной ориентации.",
+            "Лобби сетевой игры (включая новую вкладку «Онлайн») в планшетном и альбомном режимах раскладывает список игр в 4 колонки.",
+            "Меню выбора режимов (3 карточки с коралловой «Сетевой игрой») и шапка хаба с кнопкой ChillTown адаптированы под узкие альбомные экраны и планшеты без обрезки бейджей.",
+            "При повороте экрана открытые подо́кна настроек (Кофе, История, Имя) больше не закрываются."
+        )
+    ),
+    ChangelogEntry(
+        48,
+        "3.0.7",
+        "Исправление диалогов, кофе и цвета сетевой игры",
+        "Декабрь 2026",
+        listOf(
+            "Окна настроек и Premium теперь строго учитывают системные отступы сверху и снизу — нижняя рамка и кнопка «Готово» больше не уходят под панель навигации.",
+            "Исправлено открытие окна «Угостить автора кофе» из настроек.",
+            "Карточка «Сетевая игра» в меню выбора режимов получила собственный кораллово-розовый акцент и визуально отличается от классического и альтернативного режимов."
+        )
+    ),
+    ChangelogEntry(
+        47,
+        "3.0.6",
+        "Настройки, Premium и свободные локальные дуэли",
+        "Декабрь 2026",
+        listOf(
+            "Исправлена вёрстка окна настроек — кнопка «Готово» больше не упирается в нижнюю панель навигации, а «Угостить автора кофе» выделена золотым на всех стилях.",
+            "Локальная сетевая игра по Wi-Fi и Bluetooth снова бесплатна и доступна во всех 8 играх. Онлайн-игра и ChillTown открываются в Premium.",
+            "Обновлён текст обращения Premium и добавлена кнопка «Опробовать Premium» (в релизе — «Подписка»).",
+            "В бесплатной версии в шапке отображается только логотип ChillBox, а после активации Premium появляется подсвеченная кнопка ChillTown и кнопка сетевой игры с воздушным шаром."
+        )
+    ),
+    ChangelogEntry(
+        46,
+        "3.0.5",
+        "Пропуск сложных уровней и расширение наборов",
+        "Декабрь 2026",
+        listOf(
+            "В 5 играх (Гекса-стопки • Классика, Блоки • Раскопки, Колбы • Классика и Загадка, Стрелки • Классика и Заморозка, Три в ряд • Лёд) после 15 неудачных попыток подряд Лисёнок предлагает пропустить сложный уровень.",
+            "Пропущенные уровни попадают в скрытый список и открываются для реванша, когда пройдены все остальные.",
+            "Добавлена бесшовная заглушка расширения уровней: при появлении новых наборов игрок получает уведомление от Лисёнка и продолжает без потери прогресса."
+        )
+    ),
+    ChangelogEntry(45, "3.0.4", "Premium и сохранения", "Декабрь 2026", listOf("Город и дуэли открываются одной покупкой. Можно подключить Google Диск. В «Три в ряд» партия заканчивается, когда нет ходов.")),
+    ChangelogEntry(44, "3.0.3", "Производительность", "Декабрь 2026", listOf(
+        "Оптимизированы звук, отрисовка игровых полей и прокрутка карты ChillTown. Профиль «Баланс» учитывает время отрисовки кадров."
+    )),
+    ChangelogEntry(43, "3.0.2", "Оформление ChillTown", "Декабрь 2026", listOf(
+        "Кнопки, каталог и окна Ратуши используют оформление ChillBox. Стиль и тема выбираются в общих настройках."
+    )),
+    ChangelogEntry(42, "3.0.1", "Город в деталях", "Декабрь 2026", listOf(
+        "Приближай карту, чтобы рассмотреть фасады, крыши и улицы.",
+        "В Ратуше появились таблицы экономики, энергетики и жизни горожан."
+    )),
+    ChangelogEntry(41, "3.0.0", "Мой город", "Декабрь 2026", listOf(
+        "Исправлен сбой отрисовки игровых полей. Лисёнок болеет за тебя во всех восьми играх.",
+        "Под названием ChillBox есть вход в необязательное дополнение «Мой город». Восемь игр остаются бесплатными без рекламы."
+    )),
     ChangelogEntry(40, "2.9.9", "Профили энергопотребления", "Декабрь 2026", listOf(
         "В настройках нажмите ⚡ и выберите «Экономия», «Баланс» или «Максимум».",
         "При нагреве или системном энергосбережении игра временно снижает нагрузку."
@@ -283,6 +554,235 @@ val CHILL_CHANGELOG: List<ChangelogEntry> = listOf(
 
 
 val CHILL_CHANGELOG_EN: List<ChangelogEntry> = listOf(
+    ChangelogEntry(82, "3.0.41", "Boosters and star balance", "December 2026", listOf("Rebalanced prices and rewards, redesigned booster icons, and removed Undo.", "Three mistakes restart a solo Arrows level. Tap a special gem in Match Three to activate it.")),
+    ChangelogEntry(81, "3.0.40", "Daily gift from any game", "December 2026", listOf("Tap the star counter anywhere to claim an available gift and see your progress. Modes without levels have full bars.")),
+    ChangelogEntry(80, "3.0.39", "Progress at hand", "December 2026", listOf("Tap the star counter in any game to open progress. Every mode has a bar.")),
+    ChangelogEntry(79, "3.0.38", "Compact progress", "December 2026", listOf("Game cards use a compact grid with themed header icons.")),
+    ChangelogEntry(78, "3.0.37", "My progress", "December 2026", listOf("Once you claim the daily gift, the star counter opens your progress across all eight games.")),
+    ChangelogEntry(77, "3.0.36", "Correct level numbers", "December 2026", listOf("The fox distinguishes the cleared level from the next one. Solo progress is saved separately from duels.")),
+    ChangelogEntry(76, "3.0.35", "Smoother campaign starts", "December 2026", listOf("Flasks, Arrows, Dig and Ice ramp up more gradually. New flask layouts are built from a verified solution.")),
+    ChangelogEntry(75, "3.0.34", "A gentler Hexa start", "December 2026", listOf("Early levels start with fewer colors and locks. The challenge rises gradually across the campaign.")),
+    ChangelogEntry(74, "3.0.33", "Gold coffee button", "December 2026", listOf("The coffee button is gold in every theme. The Freedom Bank screen follows the active palette and style.")),
+    ChangelogEntry(73, "3.0.32", "Puzzle materials", "December 2026", listOf("Updated the tiles, arrows, numbers, marbles, gems and hex stacks in the six remaining games.")),
+    ChangelogEntry(72, "3.0.31", "Blocks and Flasks", "December 2026", listOf("New block and tray finishes, subtler glass highlights, and clearer liquid boundaries.")),
+    ChangelogEntry(71, "3.0.30", "Interface update", "December 2026", listOf("Cards and buttons have softer lighting with distinct enamel, pixel bevels, and facets.")),
+    ChangelogEntry(70, "3.0.29", "Clearer booster labels", "December 2026", listOf("Booster labels describe what they do. The coffee button follows your current theme and graphic style.")),
+    ChangelogEntry(69, "3.0.28", "Support the developer", "December 2026", listOf("A new button in Settings opens the Freedom Bank card on a separate screen.")),
+    ChangelogEntry(68, "3.0.27", "Winter ChillBox", "December 2026", listOf("Coffee opens the Freedom Bank card from Settings. Added winter decorations and corrected Premium plan selection.")),
+    ChangelogEntry(
+        63,
+        "3.0.22",
+        "Reordered Hexa Stacks Donut Board to Level 50",
+        "Dec 2026",
+        listOf(
+            "Moved the tricky Donut ring board (18 cells, hollow center) from Level 4 to Level 50 as the Chapter 1 finale.",
+            "Level 4 now uses the roomier Wide Crystal board (23 cells, 12 empty tiles at start instead of 9) for a smoother opening curve.",
+            "All 200 campaign boards remain unique and connected."
+        )
+    ),
+    ChangelogEntry(
+        62,
+        "3.0.21",
+        "Accurate Booster Hit-Testing & Stable Board Rotation in Hexa Stacks",
+        "Dec 2026",
+        listOf(
+            "Fixed Hammer/Smash and Move booster targeting in Hexa Stacks: taps now hit-test the actual 2.5D stack silhouette front-to-back using exact rotated hex geometry instead of only flat floor centers.",
+            "Locked board scale, pivot origin, and stack height across all 0°–360° rotation angles so the grid no longer shifts or breathes while rotating.",
+            "Seated stack bottoms flush onto cell tops with compact shadows and synced flying/clearing offsets and specular lighting to the current board angle."
+        )
+    ),
+    ChangelogEntry(
+        61,
+        "3.0.20",
+        "Pre-Baked Static Wallpapers & Hexa Layer Fix",
+        "Dec 2026",
+        listOf(
+            "Fixed Hexa Stacks layer order so background artwork is strictly behind the board and stacks.",
+            "Pre-baked all 4 style backdrops (gradients, glows, and scenic motifs) once into a lightweight cached ImageBitmap wallpaper for smoother frame rates on entry-level GPUs.",
+            "Refined Low-Poly 3D into a clean flat geometric wallpaper without intrusive floating islands."
+        )
+    ),
+    ChangelogEntry(
+        60,
+        "3.0.19",
+        "Redesigned App Tour & Monthly/Yearly Premium Plans",
+        "Dec 2026",
+        listOf(
+            "Redesigned the 5-card App Tour starting with the zero-ads promise, followed by games and features, and ending on a price-free Premium overview with two buttons: Close and Get Premium.",
+            "Upgraded Google Play Billing to SUBS with Monthly (500 KZT / 100 RUB / $1.99) and Yearly (4,500 KZT / 900 RUB / $20) plans.",
+            "Removed hardcoded prices from descriptive copy; localized prices are shown cleanly on the plan buttons."
+        )
+    ),
+    ChangelogEntry(
+        59,
+        "3.0.18",
+        "Splash Fox Animation Fix & Root-Level Coffee Overlay",
+        "Dec 2026",
+        listOf(
+            "Repaired corrupted frame 21 in mascot_splash_anim.webp so Foxy’s face no longer flickers on the splash screen.",
+            "Moved Buy the Author a Coffee to a root-level in-Activity overlay in MainActivity via LocalOpenCoffee so it opens reliably over Settings on every device."
+        )
+    ),
+    ChangelogEntry(
+        58,
+        "3.0.17",
+        "Narrow Screen HUD Fix, High-Contrast Ice & 15s Duel Grace Timeout",
+        "Dec 2026",
+        listOf(
+            "Locked HUD icon buttons with requiredSize and made top bars adaptive down to 320–360dp displays so the Settings gear is never squished.",
+            "Boosted ice tile visibility on light themes in Match 3 and frozen tiles in Arrows with deep glacial borders, frost sheen, and over-gem corner markers.",
+            "Added a 15-second grace timeout with live HUD countdown and automatic reconnection across Wi-Fi, Bluetooth, and Online duels when minimizing the app or losing signal."
+        )
+    ),
+    ChangelogEntry(
+        57,
+        "3.0.16",
+        "Removed Offline Leaderboards & Google-Gated Player Name",
+        "Dec 2026",
+        listOf(
+            "Completely removed the legacy offline leaderboard and record-entry popup across both Free and Premium builds.",
+            "Players remain anonymous (no name input anywhere) until registered with Google.",
+            "Added an automatic Player Name selection window immediately after Google sign-in with Cyrillic/Latin profanity filtering and Google Drive sync."
+        )
+    ),
+    ChangelogEntry(
+        56,
+        "3.0.15",
+        "City Renaming, Profanity Filter & Wi-Fi Multiplayer Fix",
+        "Dec 2026",
+        listOf(
+            "Added custom city renaming in ChillTown (from the header or City Hall) with Google Drive backup and custom postcard titles.",
+            "Added bilingual RU/EN profanity & insult filtering across Cyrillic, Latin, transliteration, and leetspeak for city, room, and player names.",
+            "Fixed local Wi-Fi multiplayer: added WifiManager.MulticastLock, Wi-Fi Network socket binding (bypassing cellular/VPN), active UDP ping + unicast reply discovery, predictable port 45679 (IP-only entry supported), one-tap IP copy, and resilient host accept loop."
+        )
+    ),
+    ChangelogEntry(
+        55,
+        "3.0.14",
+        "ChillTown Modal Layout Fix & Embedded Roadmap",
+        "Dec 2026",
+        listOf(
+            "Fixed button overlapping and clipping in ChillTown modals with pinned headers, dividers, scroll fade cues, and fixed action footers.",
+            "Placed the mini-map and building portrait side by side in the ChillTown inspection sheet (and 2-column layout on tablets) so all action buttons fit cleanly.",
+            "Pinned the Confirm action in the ChillTown trade confirmation footer.",
+            "Embedded the 12-month product roadmap and per-release prompts in docs/ROADMAP.ru.md and docs/ROADMAP_PROMPTS.ru.md."
+        )
+    ),
+    ChangelogEntry(
+        54,
+        "3.0.13",
+        "Full-Screen Settings & Reliable Coffee Popup",
+        "Dec 2026",
+        listOf(
+            "Converted Settings from a popup dialog into a full-screen window with native safe drawing insets and adaptive phone/tablet layout.",
+            "Buy the Author a Coffee now opens as a standard popup dialog cleanly over the regular Settings screen with copy confirmation."
+        )
+    ),
+    ChangelogEntry(
+        53,
+        "3.0.12",
+        "Stable Buy the Author a Coffee Modal",
+        "Dec 2026",
+        listOf(
+            "Fixed the Buy the Author a Coffee window closing immediately on open by rendering it in place inside the Settings dialog without window-swap touch bleed."
+        )
+    ),
+    ChangelogEntry(
+        52,
+        "3.0.11",
+        "+3000 ⭐ Premium Gift, Clear Network Icon & Settings Polish",
+        "Dec 2026",
+        listOf(
+            "Activating Premium now immediately grants a +3000 ⭐ welcome gift.",
+            "Redesigned the multiplayer icon into a clear two-player wireless link symbol.",
+            "Replaced the Player button in Settings with Google Cloud so the golden coffee button stays clearly visible without scrolling."
+        )
+    ),
+    ChangelogEntry(
+        51,
+        "3.0.10",
+        "ChillTown Insets, City Hall Stability & Hexa Magnetic Drop",
+        "Dec 2026",
+        listOf(
+            "Moved all ChillTown modals (Catalog, City Hall, Statistics, Album, Visit) to an in-Activity overlay with native safeDrawingPadding — eliminating bottom navigation clipping and City Hall crashes.",
+            "Hardened ChillTown tile renderer concurrency and treasury math.",
+            "Hexa Stacks dragging now snaps exclusively to empty open cells with an enlarged magnetic capture radius and a clear drop beacon visible above tall stacks."
+        )
+    ),
+    ChangelogEntry(
+        50,
+        "3.0.9",
+        "Uniform Buttons, Booster Rescue & Back Menu",
+        "Dec 2026",
+        listOf(
+            "Fixed a Settings dialog build issue.",
+            "Pressing system Back in any of the 8 games opens a styled Foxy popup with equal-sized Restart and Exit Game buttons.",
+            "Deadlock dialogs across all 8 games now feature 3 uniform buttons: Booster (returns to the board to pick a booster), Restart, and Exit Game.",
+            "Removed the legacy leaderboard from the free version.",
+            "Enlarged booster button icons across all games."
+        )
+    ),
+    ChangelogEntry(
+        49,
+        "3.0.8",
+        "Tablet & Landscape Mode Polish",
+        "Dec 2026",
+        listOf(
+            "All dialogs (Settings, Premium, Coffee, ChillTown, Campaign Skip, and Board Picker) now respect 4-sided safe drawing insets including landscape navigation bars and cutouts.",
+            "Multiplayer Lobby (including the new Online tab) uses a wide 4-column game grid on tablets and landscape screens.",
+            "Mode selection menus (3 cards with coral-rose Multiplayer) and the Hub ChillTown header adapt cleanly to landscape and tablet layouts without badge clipping.",
+            "Sub-dialogs inside Settings now preserve state across screen rotation."
+        )
+    ),
+    ChangelogEntry(
+        48,
+        "3.0.7",
+        "Dialog Insets, Coffee Button & Multiplayer Accent",
+        "Dec 2026",
+        listOf(
+            "Settings and Premium dialogs now respect system safe drawing insets on Android 15/16 so the bottom edge never hides behind the navigation bar.",
+            "Fixed the Buy the Author a Coffee button in Settings.",
+            "Multiplayer mode cards now use a distinct coral-rose accent color separate from Classic and Challenge modes."
+        )
+    ),
+    ChangelogEntry(
+        47,
+        "3.0.6",
+        "Settings Fix, Premium Flow & Free Local Duels",
+        "Dec 2026",
+        listOf(
+            "Fixed Settings dialog bottom clipping and highlighted Buy the Author a Coffee in gold across all themes and skins.",
+            "Local Wi-Fi and Bluetooth multiplayer is free again across all 8 games; Online play and ChillTown unlock with Premium.",
+            "Updated the Premium invitation copy with a Try Premium option (Subscribe in release builds).",
+            "Free mode shows a static ChillBox title; activating Premium greets you, highlights the new ChillTown button, and turns the crown into a hot-air balloon Multiplayer button."
+        )
+    ),
+    ChangelogEntry(
+        46,
+        "3.0.5",
+        "Smart Level Skip & Seamless Level Packs",
+        "Dec 2026",
+        listOf(
+            "In 5 games (Hexa Classic, Blocks Gem Dig, Flasks Classic & Mystery, Arrows Classic & Frost, Match 3 Ice), after 15 failed tries in a row Foxy offers to skip the tough level.",
+            "Skipped levels stay in a hidden rematch list and unlock once all other levels are cleared.",
+            "Added a seamless level-pack expansion hook that notifies players with Foxy whenever new levels arrive."
+        )
+    ),
+    ChangelogEntry(45, "3.0.4", "Premium and backups", "December 2026", listOf("One purchase unlocks the town and duels. Google Drive backup is optional. Match 3 ends when you run out of moves.")),
+    ChangelogEntry(44, "3.0.3", "Performance", "December 2026", listOf(
+        "Optimized audio, puzzle rendering and ChillTown scrolling. Balanced mode adapts to frame times."
+    )),
+    ChangelogEntry(43, "3.0.2", "ChillTown interface", "December 2026", listOf(
+        "ChillTown buttons, the catalogue and City Hall now follow the theme and style selected in ChillBox settings."
+    )),
+    ChangelogEntry(42, "3.0.1", "Town in detail", "December 2026", listOf(
+        "Zoom in to explore façades, rooftops and streets.",
+        "Check the economy, power grid and daily life in City Hall."
+    )),
+    ChangelogEntry(41, "3.0.0", "ChillTown", "Dec 2026", listOf(
+        "Fixed a board drawing crash. Foxy now cheers for you in all eight games.",
+        "Find the optional ChillTown expansion under the ChillBox title. All eight games stay free and ad-free."
+    )),
     ChangelogEntry(40, "2.9.9", "Power profiles", "Dec 2026", listOf(
         "Choose Eco, Balanced or Maximum under ⚡ in Settings.",
         "The game temporarily reduces effects when the device gets hot or Battery Saver is active."
@@ -481,6 +981,7 @@ fun FirstLaunchExperienceOverlay(
     requireModeSelection: Boolean = true,
     allowDismiss: Boolean = false,
     onDismiss: () -> Unit = {},
+    onOpenPremium: () -> Unit = {},
     onCompleted: () -> Unit
 ) {
     val settings by hubVm.settings.collectAsState()
@@ -542,7 +1043,7 @@ fun FirstLaunchExperienceOverlay(
                         onRequestConfirm = { showConfirmDialog = true }
                     )
                 } else {
-                    // --- STEP 2: 4-PAGE INTERACTIVE APP TOUR ---
+                    // --- STEP 2: 5-PAGE INTERACTIVE APP TOUR ---
                     AppTourContent(
                         page = tourPage,
                         isLandscape = isLandscape,
@@ -556,7 +1057,8 @@ fun FirstLaunchExperienceOverlay(
                         onNext = {
                             if (tourPage < TOUR_SLIDES.lastIndex) tourPage++ else onCompleted()
                         },
-                        onSkip = onCompleted
+                        onSkip = onCompleted,
+                        onBuyPremium = onOpenPremium
                     )
                 }
             }
@@ -1005,7 +1507,7 @@ private fun OnboardingStyleTile(
 }
 
 // =========================================================================
-// 4-PAGE INTERACTIVE APP TOUR (PAGE 1 = SARCASTIC ORIGIN STORY)
+// 5-PAGE INTERACTIVE APP TOUR (NO ADS -> GAMES & FEATURES -> PREMIUM)
 // =========================================================================
 
 private data class TourSlideSpec(
@@ -1017,67 +1519,67 @@ private data class TourSlideSpec(
 
 private val TOUR_SLIDES = listOf(
     TourSlideSpec(
-        kicker = "ИСТОРИЯ ПОЯВЛЕНИЯ • 1 / 5",
-        title = "Куда делась реклама?",
-        body = "Однажды я решил отдохнуть и сыграть партию. Через пять минут у меня был новый рекорд… по ловле крошечного крестика в углу экрана.",
-        punchline = "Вот я и придумал ChillBox. Здесь нет рекламы, интернет не нужен, а сыграть ещё раз можно сразу. Крестик пусть отдыхает."
+        kicker = "БЕЗ РЕКЛАМЫ • 1 / 5",
+        title = "Здесь никогда не будет рекламы",
+        body = "Реклама в мобильных играх всех достала. Иногда хочется просто открыть игру и спокойно провести пару партий — без 30-секундных роликов и охоты за крошечным крестиком в углу экрана.",
+        punchline = "В ChillBox нет и никогда не будет рекламы. Все восемь головоломок бесплатны и работают без интернета."
     ),
     TourSlideSpec(
         kicker = "ИГРЫ И РЕЖИМЫ • 2 / 5",
-        title = "8 игр, по 3 режима в каждой",
-        body = "Во что сыграем сегодня? «Гекса-стопки», «Блоки 8×8», «Колбы», «Бриксы», «Стрелки», «Числа 2048», «Три в ряд» или «Линии 98»?",
-        punchline = "Начни с «Классики», попробуй особый режим или зови друга на дуэль. Мой выбор — «Раскопки». Копать у меня в крови!"
+        title = "8 головоломок, по 3 режима в каждой",
+        body = "«Гекса-стопки», «Блоки 8×8», «Колбы», «Бриксы», «Стрелки», «Числа 2048», «Три в ряд» и «Линии 98». В каждой игре — классика, особый режим и дуэль 1 на 1.",
+        punchline = "Локальные дуэли по Wi-Fi и Bluetooth тоже бесплатны — соревнуйтесь на одном раскладе даже без интернета!"
     ),
     TourSlideSpec(
-        kicker = "СОВМЕСТНАЯ ИГРА • 3 / 5",
-        title = "Кто кого перехитрит?",
-        body = "Друг рядом? Нажми «2P» на главном экране или «Дуэль 1 на 1» в любой игре. Один из вас создаёт комнату, второй в неё заходит.",
-        punchline = "Подключитесь к одной сети Wi-Fi или играйте по Bluetooth. Интернет не нужен. Оба счёта видны сразу. За кого я болею? За обоих!"
-    ),
-    TourSlideSpec(
-        kicker = "ЗВЁЗДЫ И БУСТЕРЫ • 4 / 5",
+        kicker = "ЗВЁЗДЫ И БУСТЕРЫ • 3 / 5",
         title = "Одна копилка на все игры",
-        body = "Зарабатывай ⭐ за уровни и победы в дуэлях. Ещё я каждый день приношу подарок. Звёзды из одной игры можно потратить в другой!",
-        punchline = "Например, за звёзды из «Раскопок» можно взять запасную колбу. В каждой игре по три бустера. Покупать звёзды или смотреть ролики не придётся."
+        body = "Зарабатывай ⭐ за уровни и победы в дуэлях, плюс забирай ежедневный подарок от Лисёнка. Звёзды из одной игры свободно работают в любой другой.",
+        punchline = "В каждой игре по три бустера — и никаких просмотров рекламных роликов ради подсказки или запасного хода."
     ),
     TourSlideSpec(
-        kicker = "КОМФОРТ И БАТАРЕЯ • 5 / 5",
-        title = "Устроимся поудобнее?",
-        body = "В настройках ⚙️ тебя ждут четыре стиля, три темы и музыка. Там же можно сменить язык, выбрать имя и спрятать меня, если мой хвост мешает.",
-        punchline = "Хочешь поберечь заряд? Нажми ⚡ и выбери «Экономия». А теперь твой ход. Я уже выбрал лучшее место для болельщика!"
+        kicker = "ВОЗМОЖНОСТИ И КОМФОРТ • 4 / 5",
+        title = "Настрой игру под себя",
+        body = "4 стиля графики (8-Бит, 16-Бит, Лоу-Поли 3D и Мульт 2D), 3 цветовые темы, офлайн-саундтрек и удобная раскладка для планшетов.",
+        punchline = "Застрял на сложном уровне? После 15 попыток его можно пропустить. А режим ⚡ «Экономия» бережёт батарею."
+    ),
+    TourSlideSpec(
+        kicker = "CHILLBOX PREMIUM • 5 / 5",
+        title = "Для тех, кто хочет большего",
+        body = "• Сразу +${StarEconomy.PREMIUM_GIFT} ⭐ в подарок в общую копилку\n• Градостроитель ChillTown: 54 вида зданий до 16×16\n• Онлайн-дуэли через интернет готовятся\n• Облачные сохранения в Google Диске и имя игрока",
+        punchline = "Головоломки навсегда остаются бесплатными, а подписка открывает все дополнительные возможности и поддерживает развитие проекта."
     )
 )
 
 private val TOUR_SLIDES_EN = listOf(
     TourSlideSpec(
-        kicker = "ORIGIN STORY • 1 / 5",
-        title = "Where did the ads go?",
-        body = "I sat down for a quick puzzle once. Five minutes later, I’d set a personal best… for tapping tiny little Xs in the corner of the screen.",
-        punchline = "So I made ChillBox. No ads, no internet needed, and you can play again right away. My tapping paw finally gets a break."
+        kicker = "ZERO ADS • 1 / 5",
+        title = "There will never be ads here",
+        body = "Everyone is tired of mobile game ads. Sometimes you just want to open an app and enjoy a few calm rounds — no 30-second video walls and no hunting for a tiny X in the corner.",
+        punchline = "ChillBox has zero ads — and never will. All eight puzzles are free and work completely offline."
     ),
     TourSlideSpec(
         kicker = "GAMES & MODES • 2 / 5",
-        title = "8 games, 3 ways to play each",
-        body = "What’s it going to be? Hexa Stacks, Blocks 8×8, Flasks, Brix, Arrows, 2048 Numbers, Match 3 or Color Lines?",
-        punchline = "Try Classic, take on a twist or challenge a friend. My pick? Gem Dig. Digging comes naturally to me!"
+        title = "8 puzzles, 3 ways to play each",
+        body = "Hexa Stacks, Blocks 8×8, Flasks, Brix, Arrows, 2048 Numbers, Match 3, and Color Lines. Every game includes Classic, a special twist, and 1v1 duels.",
+        punchline = "Local Wi-Fi and Bluetooth duels are free too — race a friend on the exact same board even offline!"
     ),
     TourSlideSpec(
-        kicker = "LOCAL MULTIPLAYER • 3 / 5",
-        title = "Think you can outfox a friend?",
-        body = "Got a friend nearby? Tap 2P on the home screen or choose 2P Duel in any game. One of you creates a room and the other joins.",
-        punchline = "Use the same Wi-Fi network or play over Bluetooth. You can see both scores as you play, even offline. Who am I rooting for? Both of you!"
-    ),
-    TourSlideSpec(
-        kicker = "STARS & BOOSTERS • 4 / 5",
+        kicker = "STARS & BOOSTERS • 3 / 5",
         title = "One star bank for all 8 games",
-        body = "Earn ⭐ by clearing levels and winning duels. I bring you a gift every day, too. Stars you earn in one game work in all the others!",
-        punchline = "Try spending your Gem Dig stars on an extra flask. Each game has three boosters. No payments, no videos. Just play!"
+        body = "Earn ⭐ by clearing levels and winning duels, plus claim Foxy’s daily gift. Stars you earn in one game can be spent in any other.",
+        punchline = "Three boosters in every game — with zero video ads required for a hint or an extra move."
     ),
     TourSlideSpec(
-        kicker = "STYLE & SOUND • 5 / 5",
-        title = "Let’s get comfy",
-        body = "Head to Settings ⚙️ for four styles, three themes and music. You can also change your language, pick a name or hide me if my tail gets in the way.",
-        punchline = "Want to save battery? Tap ⚡ and pick Eco. Your move! I’ve got the best seat in the house."
+        kicker = "COMFORT & STYLE • 4 / 5",
+        title = "Play it your way",
+        body = "4 visual styles (8-Bit, 16-Bit, Low-Poly 3D, Cartoon 2D), 3 color themes, a built-in offline soundtrack, and full tablet layout.",
+        punchline = "Stuck on a tough level? Skip it after 15 tries and return later. And ⚡ Eco mode keeps battery drain low."
+    ),
+    TourSlideSpec(
+        kicker = "CHILLBOX PREMIUM • 5 / 5",
+        title = "Want something extra?",
+        body = "• Instant +${StarEconomy.PREMIUM_GIFT} ⭐ welcome gift in your star bank\n• ChillTown city builder: 54 building types up to 16×16\n• Internet duels are planned\n• Google Drive cloud saves & custom player name",
+        punchline = "All puzzles stay free forever — Premium unlocks the full expansion and helps keep the project growing."
     )
 )
 
@@ -1090,9 +1592,11 @@ private fun AppTourContent(
     canGoBackToMode: Boolean,
     onPrev: () -> Unit,
     onNext: () -> Unit,
-    onSkip: () -> Unit
+    onSkip: () -> Unit,
+    onBuyPremium: () -> Unit
 ) {
     val palette = LocalAppPalette.current
+    val isPremium = LocalPremium.current
     val slides = if (LocalAppLanguage.current == AppLanguage.EN) TOUR_SLIDES_EN else TOUR_SLIDES
     val slide = slides[page.coerceIn(0, slides.lastIndex)]
     val isLast = page >= TOUR_SLIDES.lastIndex
@@ -1133,25 +1637,6 @@ private fun AppTourContent(
                 2 -> {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        ChillMascotImage(pose = MascotPose.REWARD, size = mSize)
-                        val bSz = if (ultraCompactH) 36.dp else 44.dp
-                        Column(
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            TourIconBadge(ChillIconType.DUEL_VS, bSz, palette.accentRose)
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                TourIconBadge(ChillIconType.WIFI, bSz, palette.accentSage)
-                                TourIconBadge(ChillIconType.BLUETOOTH, bSz, palette.accentBlue)
-                            }
-                        }
-                    }
-                }
-                3 -> {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         ChillMascotImage(pose = MascotPose.HINT, size = mSize)
@@ -1162,8 +1647,43 @@ private fun AppTourContent(
                         }
                     }
                 }
+                3 -> {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        ChillMascotImage(pose = MascotPose.GREETING, size = mSize)
+                        val bSz = if (ultraCompactH) 36.dp else 44.dp
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            TourIconBadge(ChillIconType.STYLE_CARTOON, bSz, palette.accentBlue)
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                TourIconBadge(ChillIconType.MUSIC, bSz, palette.accentSage)
+                                TourIconBadge(ChillIconType.BOLT, bSz, palette.accentRose)
+                            }
+                        }
+                    }
+                }
                 else -> {
-                    ChillMascotImage(pose = MascotPose.WELL_DONE, size = mSize)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        ChillMascotImage(pose = MascotPose.REWARD, size = mSize)
+                        val bSz = if (ultraCompactH) 36.dp else 44.dp
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Crown()
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                TourIconBadge(ChillIconType.HOME, bSz, palette.accentSage)
+                                TourIconBadge(ChillIconType.NETWORK_PLAY, bSz, palette.accentBlue)
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -1194,8 +1714,9 @@ private fun AppTourContent(
                 text = slide.body,
                 color = palette.textSecondary,
                 fontSize = if (ultraCompactH) 12.sp else 14.sp,
-                textAlign = if (isLandscape) TextAlign.Start else TextAlign.Center,
-                lineHeight = if (ultraCompactH) 16.sp else 20.sp
+                textAlign = if (isLandscape || isLast) TextAlign.Start else TextAlign.Center,
+                lineHeight = if (ultraCompactH) 17.sp else 20.sp,
+                modifier = if (isLast) Modifier.fillMaxWidth() else Modifier
             )
             Box(
                 modifier = Modifier
@@ -1223,7 +1744,7 @@ private fun AppTourContent(
             .padding(horizontal = if (isLandscape) 24.dp else 16.dp, vertical = if (ultraCompactH) 8.dp else 14.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        // Top skip bar
+        // Top progress dots & Skip button
         Row(
             modifier = Modifier
                 .widthIn(max = if (isLandscape) 940.dp else 480.dp)
@@ -1298,7 +1819,7 @@ private fun AppTourContent(
             }
         }
 
-        // Bottom navigation buttons
+        // Bottom navigation buttons: on the last card -> exactly 2 buttons: "Закрыть" & "Купить Premium"
         Row(
             modifier = Modifier
                 .widthIn(max = if (isLandscape) 940.dp else 480.dp)
@@ -1306,18 +1827,37 @@ private fun AppTourContent(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            if (page > 0 || canGoBackToMode) {
-                TactileSecondaryButton(
-                    text = if (page == 0) tr("← Режим", "← Look") else tr("← Назад", "← Back"),
-                    compact = ultraCompactH,
-                    onClick = onPrev
+            if (isLast) {
+                UniformDialogButton(
+                    text = tr("Закрыть", "Close"),
+                    tone = UniformDialogButtonTone.NEUTRAL,
+                    compactHeight = ultraCompactH,
+                    onClick = onSkip,
+                    modifier = Modifier.weight(1f)
+                )
+                if (!isPremium) {
+                    UniformDialogButton(
+                        text = tr("Купить Premium", "Get Premium"),
+                        tone = UniformDialogButtonTone.PRIMARY,
+                        compactHeight = ultraCompactH,
+                        onClick = onBuyPremium,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            } else {
+                if (page > 0 || canGoBackToMode) {
+                    TactileSecondaryButton(
+                        text = if (page == 0) tr("← Режим", "← Look") else tr("← Назад", "← Back"),
+                        compact = ultraCompactH,
+                        onClick = onPrev
+                    )
+                }
+                TactilePrimaryButton(
+                    text = tr("Далее →", "Next →"),
+                    onClick = onNext,
+                    modifier = Modifier.weight(1f)
                 )
             }
-            TactilePrimaryButton(
-                text = if (isLast) tr("Поехали играть! →", "Let's Play! →") else tr("Далее →", "Next →"),
-                onClick = onNext,
-                modifier = Modifier.weight(1f)
-            )
         }
     }
 }
@@ -1371,7 +1911,12 @@ fun WhatsNewDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+        properties = DialogProperties(
+            dismissOnBackPress = true,
+            dismissOnClickOutside = false,
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        ),
         modifier = TabletDialogModifier(widePrefer = true),
         containerColor = palette.surface,
         titleContentColor = palette.textPrimary,

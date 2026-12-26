@@ -1,5 +1,7 @@
 package com.chill.box.games.lines98
 
+import com.chill.box.core.StarEconomy
+
 import android.app.Application
 import android.content.Context
 import android.graphics.Paint
@@ -20,7 +22,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -52,6 +53,9 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.chill.box.core.AppPalette
 import com.chill.box.core.GameTutorialDialog
+import com.chill.box.core.DuelPhase
+import com.chill.box.core.FoxMoves
+import com.chill.box.core.GameFoxy
 import com.chill.box.core.HubGame
 import com.chill.box.core.HubSettingsViewModel
 import com.chill.box.core.LocalAppPalette
@@ -67,19 +71,14 @@ import com.chill.box.core.StudioModeCardSpec
 import com.chill.box.core.StudioBoosterSpec
 import com.chill.box.core.StudioBoosterDock
 import com.chill.box.core.ChillIconType
-import com.chill.box.core.MascotDialogTitle
-import com.chill.box.core.MascotPose
 import androidx.compose.ui.graphics.Color
 import com.chill.box.core.SharedIconButton
 import com.chill.box.core.SharedSettingsDialog
 import com.chill.box.core.TactileBackground
-import com.chill.box.core.TactilePrimaryButton
 import com.chill.box.core.TactileSecondaryButton
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.window.DialogProperties
-import com.chill.box.core.TabletDialogModifier
 import com.chill.box.core.TabletDualStatCard
 import com.chill.box.core.TabletSidebarPanel
 import com.chill.box.core.computeWindowLayout
@@ -89,7 +88,8 @@ import com.chill.box.core.drawStyledBoardFrame
 import com.chill.box.core.drawStyledWell
 import com.chill.box.core.ChillMotion
 import com.chill.box.core.DEADLOCK_TITLE
-import com.chill.box.core.DEADLOCK_MESSAGE
+import com.chill.box.core.GameDeadlockDialog
+import com.chill.box.core.GameBackMenuDialog
 import com.chill.box.core.DuelOpponentHudBar
 import com.chill.box.core.TileColor
 import com.chill.box.core.t
@@ -212,6 +212,7 @@ class Lines98ViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun selectMode(mode: Lines98Mode) {
+        duelRng = null
         moveJob?.cancel()
         undoStack.clear()
         if (!restoreSession(mode)) {
@@ -309,6 +310,11 @@ class Lines98ViewModel(app: Application) : AndroidViewModel(app) {
         saveSession()
     }
 
+    fun dismissGameOverForBooster() {
+        _uiState.update { it.copy(isGameOver = false, isTrueDeadlock = false) }
+        showTempBanner(t("⚡ Выбери бустер снизу!", "⚡ Pick a booster below!"))
+    }
+
     fun undo(hubVm: HubSettingsViewModel) {
         if (_uiState.value.isAnimating) return
         val snap = undoStack.removeLastOrNull() ?: return
@@ -335,9 +341,9 @@ class Lines98ViewModel(app: Application) : AndroidViewModel(app) {
             Lines98Booster.STOP_SPAWN -> {
                 if (cur.skipNextSpawn || cur.isGameOver) return
                 val useFree = cur.stopSpawnCount > 0
-                if (!useFree && !hubVm.trySpendStars(120)) {
+                if (!useFree && !hubVm.trySpendStars(StarEconomy.UTILITY)) {
                     hubVm.playBlockedBump()
-                    showTempBanner(t("Подкопим? Нужно 120 ⭐", "Let’s save up! Need 120 ⭐"))
+                    showTempBanner(t("Подкопим? Нужно ${StarEconomy.UTILITY} ⭐", "Let’s save up! Need ${StarEconomy.UTILITY} ⭐"))
                     return
                 }
                 hubVm.playClearPop()
@@ -354,23 +360,23 @@ class Lines98ViewModel(app: Application) : AndroidViewModel(app) {
             Lines98Booster.REMOVE_BALL -> {
                 if (cur.activeBooster == Lines98Booster.REMOVE_BALL) {
                     _uiState.update { it.copy(activeBooster = null) }
-                } else if (cur.removeCount > 0 || hubVm.stars.value >= 100) {
+                } else if (cur.removeCount > 0 || hubVm.stars.value >= StarEconomy.BASIC) {
                     hubVm.playButtonClick()
                     _uiState.update { it.copy(activeBooster = Lines98Booster.REMOVE_BALL, selectedIndex = null, isGameOver = false) }
                 } else {
                     hubVm.playBlockedBump()
-                    showTempBanner(t("Подкопим? Нужно 100 ⭐", "Let’s save up! Need 100 ⭐"))
+                    showTempBanner(t("Подкопим? Нужно ${StarEconomy.BASIC} ⭐", "Let’s save up! Need ${StarEconomy.BASIC} ⭐"))
                 }
             }
             Lines98Booster.COLOR_BOMB -> {
                 if (cur.activeBooster == Lines98Booster.COLOR_BOMB) {
                     _uiState.update { it.copy(activeBooster = null) }
-                } else if (cur.colorBombCount > 0 || hubVm.stars.value >= 200) {
+                } else if (cur.colorBombCount > 0 || hubVm.stars.value >= StarEconomy.MAJOR) {
                     hubVm.playButtonClick()
                     _uiState.update { it.copy(activeBooster = Lines98Booster.COLOR_BOMB, selectedIndex = null, isGameOver = false) }
                 } else {
                     hubVm.playBlockedBump()
-                    showTempBanner(t("Подкопим? Нужно 200 ⭐", "Let’s save up! Need 200 ⭐"))
+                    showTempBanner(t("Подкопим? Нужно ${StarEconomy.MAJOR} ⭐", "Let’s save up! Need ${StarEconomy.MAJOR} ⭐"))
                 }
             }
         }
@@ -398,7 +404,7 @@ class Lines98ViewModel(app: Application) : AndroidViewModel(app) {
                 hubVm.playBlockedBump()
                 return
             }
-            val price = if (armed == Lines98Booster.REMOVE_BALL) 100 else 200
+            val price = if (armed == Lines98Booster.REMOVE_BALL) StarEconomy.BASIC else StarEconomy.MAJOR
             val useFree = if (armed == Lines98Booster.REMOVE_BALL) cur.removeCount > 0 else cur.colorBombCount > 0
             if (!useFree && !hubVm.trySpendStars(price)) {
                 hubVm.playBlockedBump()
@@ -522,6 +528,7 @@ class Lines98ViewModel(app: Application) : AndroidViewModel(app) {
             // Check if player's move cleared a line of 5+
             val clearedByMove = findLinesToClear(boardDuringMove)
             if (clearedByMove.isNotEmpty()) {
+                hubVm.foxPraise.offer(FoxMoves.orbs(clearedByMove.size))
                 clearBallsAndScore(boardDuringMove, clearedByMove, hubVm)
                 // Re-anchor any nextSpawn whose cell is still valid (if board emptied, ensure spawns remain valid)
                 val fixedNext = ensureValidSpawns(boardDuringMove, _uiState.value.nextSpawns)
@@ -619,7 +626,7 @@ class Lines98ViewModel(app: Application) : AndroidViewModel(app) {
         val count = indices.size
         val extra = (count - 5).coerceAtLeast(0)
         val gained = 10 + extra * 4 + extra * (extra - 1).coerceAtLeast(0)
-        val baseStars = 15 + extra * 5
+        val baseStars = 4 + extra * 2
         hubVm.addStars(if (_uiState.value.mode == Lines98Mode.BLIND) (baseStars * 3) / 2 else baseStars)
         val newScore = _uiState.value.score + gained
         val newBest = maxOf(_uiState.value.bestScore, newScore)
@@ -765,6 +772,7 @@ class Lines98ViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun saveSession() {
+        if (duelRng != null) return
         val st = _uiState.value
         if (st.board.all { it == null }) return
         val pfx = st.mode.prefPrefix
@@ -917,13 +925,24 @@ fun Lines98GameHost(
         }
     }
 
+    var showBackMenu by rememberSaveable { mutableStateOf(false) }
     BackHandler(enabled = true) {
-        if (isDuel) { onExitToHub() } else { vm.saveSession(); inModeMenu = true }
+        when {
+            isDuel -> onExitToHub()
+            showSettings -> showSettings = false
+            showAbout -> showAbout = false
+            showTutorial -> showTutorial = false
+            showBackMenu -> showBackMenu = false
+            !state.isGameOver -> showBackMenu = true
+            else -> { vm.saveSession(); inModeMenu = true }
+        }
     }
 
     val latestVm by rememberUpdatedState(vm)
     val latestHubVm by rememberUpdatedState(hubVm)
 
+    val spawnMap = remember(state.spawnFx) { state.spawnFx.associateBy { it.index } }
+    val restingLayer = rememberBoardLayer(palette, state.board, state.selectedIndex, state.shakeFx?.index, state.spawnFx)
     val backgroundLayer = rememberBoardLayer(palette)
     val signalMotion = com.chill.box.core.LocalMotionSignal.current
     var frameTimeNanos by remember { mutableLongStateOf(System.nanoTime()) }
@@ -956,18 +975,9 @@ fun Lines98GameHost(
     }
 
     val boardCanvas: @Composable (Modifier) -> Unit = { mod ->
-        val clearBloom = if (state.lastClearPopupNanos > 0L && palette.useShaders) {
-            val start = state.lastClearPopupNanos
-            remember(start) {
-                androidx.compose.runtime.derivedStateOf {
-                    val p = ((frameTimeNanos - start) / 420_000_000f).coerceIn(0f, 1f)
-                    (1f - p) * (1f - p)
-                }
-            }.value
-        } else 0f
         Canvas(
             modifier = mod
-                .studioComboBloomShader(enabled = palette.useShaders, intensity = clearBloom)
+                .studioComboBloomShader(palette.useShaders, state.lastClearPopupNanos) { frameTimeNanos }
                 .pointerInput(Unit) {
                 detectTapGestures { tap ->
                     val w = size.width.toFloat()
@@ -1030,72 +1040,74 @@ fun Lines98GameHost(
                     palette = palette,
                     alpha = 0.78f,
                     showGroundShadow = false,
-                    textPaint = textPaint
+                    textPaint = textPaint,
+                    preview = true
                 )
             }
             }
 
             val ballR = cell * 0.37f
-            val spawnMap = if (state.spawnFx.isNotEmpty()) {
-                state.spawnFx.associateBy { it.index }
-            } else {
-                emptyMap()
-            }
-            for (idx in 0 until L98_TOTAL) {
-                val color = state.board[idx] ?: continue
-                val r = idx / L98_SIZE
-                val c = idx % L98_SIZE
-                var cx = left + (c + 0.5f) * cell
-                var cy = top + (r + 0.5f) * cell
-                var scale = 1f
+            fun DrawScope.pieces(moving:Boolean) {
+                for (idx in 0 until L98_TOTAL) {
 
-                val isSelected = state.selectedIndex == idx
-                if (isSelected) {
-                    val elapsed = frameTimeNanos - state.selectedAtNanos
-                    val bounce = if (elapsed < 1_600_000_000L) {
-                        abs(sin((elapsed / 1_000_000_000.0) * 7.5)).toFloat() * cell * 0.12f
-                    } else {
-                        cell * 0.08f
+                    if ((state.selectedIndex==idx || state.shakeFx?.index==idx || idx in spawnMap) != moving) continue
+                    val color = state.board[idx] ?: continue
+                    val r = idx / L98_SIZE
+                    val c = idx % L98_SIZE
+                    var cx = left + (c + 0.5f) * cell
+                    var cy = top + (r + 0.5f) * cell
+                    var scale = 1f
+
+                    val isSelected = state.selectedIndex == idx
+                    if (isSelected) {
+                        val elapsed = frameTimeNanos - state.selectedAtNanos
+                        val bounce = if (elapsed < 1_600_000_000L) {
+                            abs(sin((elapsed / 1_000_000_000.0) * 7.5)).toFloat() * cell * 0.12f
+                        } else {
+                            cell * 0.08f
+                        }
+                        drawRoundRect(
+                            color = palette.accentSage.copy(alpha = 0.24f),
+                            topLeft = Offset(left + c * cell + gap / 2f, top + r * cell + gap / 2f),
+                            size = Size(cell - gap, cell - gap),
+                            cornerRadius = wellCorner
+                        )
+                        drawRoundRect(
+                            color = palette.accentSage,
+                            topLeft = Offset(left + c * cell + gap / 2f, top + r * cell + gap / 2f),
+                            size = Size(cell - gap, cell - gap),
+                            cornerRadius = wellCorner,
+                            style = Stroke(width = if (palette.isHighContrast) 3.2f else 2.4f)
+                        )
+                        cy -= bounce
+                        scale = 1.06f
                     }
-                    drawRoundRect(
-                        color = palette.accentSage.copy(alpha = 0.24f),
-                        topLeft = Offset(left + c * cell + gap / 2f, top + r * cell + gap / 2f),
-                        size = Size(cell - gap, cell - gap),
-                        cornerRadius = wellCorner
+
+                    val shake = state.shakeFx
+                    if (shake != null && shake.index == idx) {
+                        val t = ((frameTimeNanos - shake.startTimeNanos) / shake.durationNanos.toFloat()).coerceIn(0f, 1f)
+                        cx += sin(t * PI * 4.0).toFloat() * cell * 0.14f * (1f - t)
+                    }
+
+                    val spFx = spawnMap[idx]
+                    if (spFx != null) {
+                        val t = ((frameTimeNanos - spFx.startTimeNanos) / spFx.durationNanos.toFloat()).coerceIn(0f, 1f)
+                        scale *= (0.18f + 0.82f * ChillMotion.easeOutBack(t, overshoot = 1.55f)).coerceAtMost(1.16f)
+                    }
+
+                    drawMarbleBall(
+                        center = Offset(cx, cy),
+                        radius = ballR * scale,
+                        color = color,
+                        palette = palette,
+                        alpha = 1f,
+                        showGroundShadow = !isSelected,
+                        textPaint = textPaint
                     )
-                    drawRoundRect(
-                        color = palette.accentSage,
-                        topLeft = Offset(left + c * cell + gap / 2f, top + r * cell + gap / 2f),
-                        size = Size(cell - gap, cell - gap),
-                        cornerRadius = wellCorner,
-                        style = Stroke(width = if (palette.isHighContrast) 3.2f else 2.4f)
-                    )
-                    cy -= bounce
-                    scale = 1.06f
                 }
-
-                val shake = state.shakeFx
-                if (shake != null && shake.index == idx) {
-                    val t = ((frameTimeNanos - shake.startTimeNanos) / shake.durationNanos.toFloat()).coerceIn(0f, 1f)
-                    cx += sin(t * PI * 4.0).toFloat() * cell * 0.14f * (1f - t)
-                }
-
-                val spFx = spawnMap[idx]
-                if (spFx != null) {
-                    val t = ((frameTimeNanos - spFx.startTimeNanos) / spFx.durationNanos.toFloat()).coerceIn(0f, 1f)
-                    scale *= (0.18f + 0.82f * ChillMotion.easeOutBack(t, overshoot = 1.55f)).coerceAtMost(1.16f)
-                }
-
-                drawMarbleBall(
-                    center = Offset(cx, cy),
-                    radius = ballR * scale,
-                    color = color,
-                    palette = palette,
-                    alpha = 1f,
-                    showGroundShadow = !isSelected,
-                    textPaint = textPaint
-                )
             }
+            cachedBoard(restingLayer) { pieces(false) }
+            if (state.selectedIndex != null || state.shakeFx != null || spawnMap.isNotEmpty()) pieces(true)
 
             val travel = state.travelAnim
             if (travel != null && travel.path.size >= 2) {
@@ -1184,27 +1196,27 @@ fun Lines98GameHost(
             val l98Boosters = listOf(
                 StudioBoosterSpec(
                     icon = ChillIconType.HAMMER,
-                    title = tr("Убрать", "Remove"),
+                    title = tr("Убрать шар", "Remove orb"),
                     count = state.removeCount,
-                    price = 100,
+                    price = StarEconomy.BASIC,
                     active = state.activeBooster == Lines98Booster.REMOVE_BALL,
                     enabled = !state.isAnimating,
                     onClick = { vm.onBoosterClicked(Lines98Booster.REMOVE_BALL, hubVm) }
                 ),
                 StudioBoosterSpec(
                     icon = ChillIconType.BOMB,
-                    title = tr("Цвет", "Color"),
+                    title = tr("Убрать цвет", "Clear color"),
                     count = state.colorBombCount,
-                    price = 200,
+                    price = StarEconomy.MAJOR,
                     active = state.activeBooster == Lines98Booster.COLOR_BOMB,
                     enabled = !state.isAnimating,
                     onClick = { vm.onBoosterClicked(Lines98Booster.COLOR_BOMB, hubVm) }
                 ),
                 StudioBoosterSpec(
                     icon = ChillIconType.STOP_SHIELD,
-                    title = tr("Стоп-рост", "Shield"),
+                    title = tr("Без новых шаров", "No new orbs"),
                     count = state.stopSpawnCount,
-                    price = 120,
+                    price = StarEconomy.UTILITY,
                     active = state.skipNextSpawn,
                     enabled = !state.isAnimating && !state.skipNextSpawn,
                     badgeOverride = if (state.skipNextSpawn) tr("ВКЛ", "ON") else null,
@@ -1329,14 +1341,6 @@ fun Lines98GameHost(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 TactileSecondaryButton(
-                                    text = tr("↩ Назад", "↩ Undo"),
-                                    enabled = state.canUndo && !state.isAnimating,
-                                    fillWidth = true,
-                                    compact = true,
-                                    modifier = Modifier.weight(1f),
-                                    onClick = { vm.undo(hubVm) }
-                                )
-                                TactileSecondaryButton(
                                     text = tr("🔄 Новая", "🔄 New"),
                                     fillWidth = true,
                                     compact = true,
@@ -1364,9 +1368,6 @@ fun Lines98GameHost(
                             if (isDuel) { onExitToHub() } else { vm.saveSession(); inModeMenu = true }
                         },
                         onOpenSettings = { showSettings = true },
-                        actionIconLabel = "↩",
-                        actionEnabled = state.canUndo && !state.isAnimating,
-                        onActionClick = { vm.undo(hubVm) },
                         modifier = Modifier.widthIn(max = maxContentW)
                     )
 
@@ -1445,46 +1446,40 @@ fun Lines98GameHost(
                 }
             }
 
+            if (hubSettings.isMascotWidgetVisible && !showSettings && !showAbout && !showTutorial &&
+                (!isDuel || duelState.phase == DuelPhase.PLAYING) &&
+                !state.isGameOver
+            ) {
+                GameFoxy(hubVm, HubGame.LINES_98)
+            }
+
             if (state.isGameOver && !isDuel) {
-                val deadlock = state.isTrueDeadlock || !state.canUndo
-                AlertDialog(
-                    onDismissRequest = {},
-                    properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
-                    modifier = TabletDialogModifier(),
-                    containerColor = palette.surface,
-                    titleContentColor = palette.textPrimary,
-                    textContentColor = palette.textPrimary,
-                    shape = palette.shape(28.dp),
-                    title = { MascotDialogTitle(pose = MascotPose.TRY_AGAIN, title = if (deadlock) DEADLOCK_TITLE else tr("Шарам тесно!", "No room for more orbs!"), subtitle = tr("Даже хвост не протиснуть!", "Even my tail won’t fit!"), mascotSize = 76.dp) },
-                    text = {
-                        Text(
-                            text = if (deadlock) {
-                                tr("$DEADLOCK_MESSAGE\n\nСчёт: ${state.score} • Рекорд: ${state.bestScore}.", "$DEADLOCK_MESSAGE\n\nScore: ${state.score} • Best: ${state.bestScore}.")
-                            } else {
-                                tr("Счёт — ${state.score}. Рекорд — ${state.bestScore}.\nВернём последний ход или начнём с чистого поля?", "Score • ${state.score}   Best • ${state.bestScore}\nUndo your last move or try a fresh board?")
-                            },
-                            fontSize = 16.sp,
-                            lineHeight = 22.sp
-                        )
+                GameDeadlockDialog(
+                    title = tr("Шарам тесно!", "No room for more orbs!"),
+                    subtitle = tr("Даже хвост не протиснуть!", "Even my tail won’t fit!"),
+                    message = tr(
+                        "Счёт — ${state.score} • Рекорд — ${state.bestScore}.\nМожно вернуться на поле и выбрать бустер, начать заново или выйти из игры.",
+                        "Score • ${state.score}   Best • ${state.bestScore}\nReturn to the board to pick a booster, restart, or exit the game."
+                    ),
+                    onUseBooster = vm::dismissGameOverForBooster,
+                    onRestart = { vm.startNewGame() },
+                    onExitGame = { vm.saveSession(); inModeMenu = true }
+                )
+            }
+
+            if (showBackMenu && !isDuel) {
+                GameBackMenuDialog(
+                    gameTitle = state.mode.title,
+                    onRestart = {
+                        showBackMenu = false
+                        vm.startNewGame()
                     },
-                    confirmButton = {
-                        TactilePrimaryButton(
-                            text = tr("Новая игра", "New Game"),
-                            onClick = { vm.startNewGame() },
-                            modifier = Modifier.widthIn(min = 140.dp)
-                        )
+                    onExitGame = {
+                        showBackMenu = false
+                        vm.saveSession()
+                        inModeMenu = true
                     },
-                    dismissButton = if (!deadlock) {
-                        {
-                            TactileSecondaryButton(
-                                text = tr("↩ Отменить", "↩ Undo"),
-                                compact = true,
-                                onClick = { vm.undo(hubVm) }
-                            )
-                        }
-                    } else {
-                        null
-                    }
+                    onDismiss = { showBackMenu = false }
                 )
             }
 
@@ -1547,8 +1542,15 @@ private fun DrawScope.drawMarbleBall(
     palette: AppPalette,
     alpha: Float,
     showGroundShadow: Boolean,
-    textPaint: Paint
+    textPaint: Paint,
+    preview: Boolean = false
 ) {
+    if (preview && !palette.isHighContrast && !palette.isPixelFamily) {
+        val style = palette.tileStyle(color)
+        drawCircle(style.side.copy(alpha = alpha), radius, center)
+        drawCircle(style.top.copy(alpha = alpha), radius * .72f, center)
+        return
+    }
     drawStyledArcadeMarble(
         center = center,
         radius = radius,
@@ -1556,6 +1558,7 @@ private fun DrawScope.drawMarbleBall(
         palette = palette,
         alpha = alpha,
         showGroundShadow = showGroundShadow,
-        textPaint = textPaint
+        textPaint = textPaint,
+        softSpecular = true
     )
 }

@@ -25,6 +25,7 @@ import android.bluetooth.le.ScanSettings
 import android.content.Context
 import android.content.pm.PackageManager
 import android.net.ConnectivityManager
+import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
@@ -59,7 +60,7 @@ import java.net.Socket
 import java.util.UUID
 import kotlin.random.Random
 
-enum class DuelTransport { WIFI, BLUETOOTH }
+enum class DuelTransport { WIFI, BLUETOOTH, ONLINE }
 
 enum class DuelPhase {
     IDLE,
@@ -117,6 +118,8 @@ data class DuelState(
     val discoveredRooms: List<DiscoveredRoom> = emptyList(),
     val isScanning: Boolean = false,
     val hostIpHint: String = "",
+    val reconnectGraceSecondsLeft: Int = 0,
+    val reconnectGraceReason: String? = null,
     val statusText: String? = null,
     val errorText: String? = null
 ) {
@@ -142,8 +145,11 @@ class LocalDuelManager(context: Context) {
 
     companion object {
         private const val UDP_DISCOVERY_PORT = 45678
+        const val DEFAULT_TCP_PORT = 45679
+        const val DISCONNECT_GRACE_SECONDS = 15
         private const val NSD_SERVICE_TYPE = "_chillbox._tcp."
         private const val MAGIC_BEACON = "CHILLBOX_ROOM"
+        private const val MAGIC_PING = "CHILLBOX_PING"
         private const val BLE_MAGIC_BYTE: Byte = 0xCB.toByte()
 
         // Dedicated ChillBox BLE GATT Service & Characteristics
@@ -160,16 +166,20 @@ class LocalDuelManager(context: Context) {
     private val _state = MutableStateFlow(DuelState())
     val state: StateFlow<DuelState> = _state.asStateFlow()
 
-    // Wi-Fi sockets & NSD
+    // Wi-Fi sockets, MulticastLock & NSD
     private var tcpServer: ServerSocket? = null
     private var tcpSocket: Socket? = null
+    private var multicastLock: WifiManager.MulticastLock? = null
     private var udpBeaconJob: Job? = null
+    private var udpResponderJob: Job? = null
     private var udpListenJob: Job? = null
+    private var udpProbeJob: Job? = null
     private var pruneRoomsJob: Job? = null
     private var scanTimeoutJob: Job? = null
     private var nsdManager: NsdManager? = null
     private var nsdRegListener: NsdManager.RegistrationListener? = null
     private var nsdDiscListener: NsdManager.DiscoveryListener? = null
+    private val nsdResolveLock = Any()
 
     // BLE Advertising, Scanning & GATT Server/Client
     private var bleAdvertiser: BluetoothLeAdvertiser? = null
@@ -202,6 +212,18 @@ class LocalDuelManager(context: Context) {
     private var lastProgressSentMs: Long = 0L
     private var lastSentScore: Int = Int.MIN_VALUE
     private var lastSentProgressLabel: String = ""
+
+    // 15-second disconnect & background grace timeout across ALL protocols (Wi-Fi, Bluetooth, Online)
+    private var disconnectGraceJob: Job? = null
+    private var autoReconnectJob: Job? = null
+    private var localBgGraceJob: Job? = null
+    @Volatile private var isAppInBackground: Boolean = false
+    @Volatile private var isIntentionalLeave: Boolean = false
+    private var lastWifiHost: String = ""
+    private var lastWifiPort: Int = 0
+    private var lastBleAddress: String = ""
+    private var lastHostTcpPort: Int = DEFAULT_TCP_PORT
+    private var activeGraceDeadlineMs: Long = 0L
 
     fun requiredBluetoothPermissions(): Array<String> {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -281,10 +303,268 @@ class LocalDuelManager(context: Context) {
         _state.update { it.copy(errorText = null) }
     }
 
+    fun showOnlineStatusMessage(msg: String) {
+        _state.update { it.copy(errorText = msg) }
+    }
+
     fun onAppBackgrounded() {
-        if (_state.value.phase == DuelPhase.IDLE) {
+        isAppInBackground = true
+        val cur = _state.value
+        if (cur.phase == DuelPhase.IDLE) {
             stopDiscoveryOnly()
+            return
         }
+        if (cur.phase == DuelPhase.PLAYING || cur.phase == DuelPhase.CONNECTED_LOBBY) {
+            // Inform opponent we minimized — DO NOT immediately forfeit! Give 15s grace across all protocols.
+            sendPacket("BG|$DISCONNECT_GRACE_SECONDS")
+            startLocalBackgroundGraceCountdown()
+        }
+    }
+
+    fun onAppForegrounded() {
+        isAppInBackground = false
+        localBgGraceJob?.cancel()
+        localBgGraceJob = null
+        val cur = _state.value
+        if (cur.phase != DuelPhase.PLAYING && cur.phase != DuelPhase.CONNECTED_LOBBY) return
+
+        val hasLiveLink = when (cur.hostTransport) {
+            DuelTransport.WIFI -> tcpSocket != null && tcpSocket?.isClosed == false && writer != null
+            DuelTransport.BLUETOOTH -> (cur.isHost && gattServer != null && connectedBleClient != null) ||
+                (!cur.isHost && clientGatt != null && clientWriteChar != null)
+            DuelTransport.ONLINE -> true
+        }
+
+        if (hasLiveLink) {
+            sendPacket("FG")
+            if (cur.phase == DuelPhase.PLAYING) {
+                sendPacket("PROG|${cur.localScore}|${escape(cur.localProgress)}")
+            }
+            if (cur.reconnectGraceSecondsLeft > 0) {
+                cancelGraceTimers(clearBanner = true)
+            }
+        } else {
+            // OS dropped socket/BLE while minimized — attempt seamless auto-reconnect within the 15s window!
+            if (disconnectGraceJob?.isActive != true) {
+                startDisconnectGraceTimer(
+                    reason = t("Переподключение…", "Reconnecting…"),
+                    preferLocalLossOnTimeout = true
+                )
+            }
+            triggerProtocolAutoReconnect()
+        }
+    }
+
+    private fun startLocalBackgroundGraceCountdown() {
+        if (localBgGraceJob?.isActive == true) return
+        val startSeed = _state.value.seed
+        val startPhase = _state.value.phase
+        localBgGraceJob = scope.launch {
+            for (sec in DISCONNECT_GRACE_SECONDS downTo 1) {
+                if (!isAppInBackground) return@launch
+                val st = _state.value
+                if (st.phase != startPhase || (startPhase == DuelPhase.PLAYING && st.seed != startSeed)) return@launch
+                _state.update {
+                    it.copy(
+                        reconnectGraceSecondsLeft = sec,
+                        reconnectGraceReason = t("Пауза (свёрнуто)", "Paused (background)")
+                    )
+                }
+                delay(1000L)
+            }
+            if (isAppInBackground) {
+                val st = _state.value
+                if (st.phase == DuelPhase.PLAYING) {
+                    sendPacket("LOSE|${st.localScore}")
+                    _state.update {
+                        it.copy(
+                            phase = DuelPhase.FINISHED,
+                            result = DuelResult.LOST,
+                            reconnectGraceSecondsLeft = 0,
+                            reconnectGraceReason = null,
+                            statusText = t("Вы свернули игру более чем на $DISCONNECT_GRACE_SECONDS сек.", "App stayed in background over ${DISCONNECT_GRACE_SECONDS}s.")
+                        )
+                    }
+                } else if (st.phase == DuelPhase.CONNECTED_LOBBY) {
+                    leaveSession()
+                }
+            }
+        }
+    }
+
+    private fun cancelGraceTimers(clearBanner: Boolean = true) {
+        disconnectGraceJob?.cancel(); disconnectGraceJob = null
+        autoReconnectJob?.cancel(); autoReconnectJob = null
+        localBgGraceJob?.cancel(); localBgGraceJob = null
+        activeGraceDeadlineMs = 0L
+        if (clearBanner) {
+            _state.update {
+                if (it.reconnectGraceSecondsLeft != 0 || it.reconnectGraceReason != null) {
+                    it.copy(reconnectGraceSecondsLeft = 0, reconnectGraceReason = null)
+                } else it
+            }
+        }
+    }
+
+    private fun startDisconnectGraceTimer(reason: String, preferLocalLossOnTimeout: Boolean = false) {
+        val cur = _state.value
+        if (cur.phase != DuelPhase.PLAYING && cur.phase != DuelPhase.CONNECTED_LOBBY) return
+        val now = System.currentTimeMillis()
+        if (disconnectGraceJob?.isActive == true && activeGraceDeadlineMs > now) {
+            _state.update { it.copy(reconnectGraceReason = reason) }
+            return
+        }
+        activeGraceDeadlineMs = now + DISCONNECT_GRACE_SECONDS * 1000L
+        val watchPhase = cur.phase
+        val watchSeed = cur.seed
+
+        disconnectGraceJob?.cancel()
+        disconnectGraceJob = scope.launch {
+            while (isActive) {
+                val st = _state.value
+                if (st.phase != watchPhase || (watchPhase == DuelPhase.PLAYING && st.seed != watchSeed)) {
+                    return@launch
+                }
+                val remMs = activeGraceDeadlineMs - System.currentTimeMillis()
+                val remSec = ((remMs + 999L) / 1000L).toInt().coerceAtLeast(0)
+                if (remSec <= 0) break
+                _state.update {
+                    it.copy(
+                        reconnectGraceSecondsLeft = remSec,
+                        reconnectGraceReason = reason
+                    )
+                }
+                delay(1000L)
+            }
+
+            autoReconnectJob?.cancel(); autoReconnectJob = null
+            val finalSt = _state.value
+            if (finalSt.phase == DuelPhase.PLAYING && finalSt.seed == watchSeed) {
+                val lostLocally = preferLocalLossOnTimeout || isAppInBackground
+                _state.update {
+                    it.copy(
+                        phase = DuelPhase.FINISHED,
+                        result = if (lostLocally) DuelResult.LOST else DuelResult.OPPONENT_LEFT,
+                        reconnectGraceSecondsLeft = 0,
+                        reconnectGraceReason = null,
+                        statusText = if (lostLocally) {
+                            t("Связь потеряна более чем на $DISCONNECT_GRACE_SECONDS сек.", "Connection lost for over ${DISCONNECT_GRACE_SECONDS}s.")
+                        } else {
+                            t("Соперник не вернулся за $DISCONNECT_GRACE_SECONDS сек.", "Rival didn’t return within ${DISCONNECT_GRACE_SECONDS}s.")
+                        }
+                    )
+                }
+            } else if (finalSt.phase == DuelPhase.CONNECTED_LOBBY) {
+                if (finalSt.isHost && (finalSt.hostTransport == DuelTransport.BLUETOOTH || finalSt.hostTransport == DuelTransport.WIFI)) {
+                    _state.update {
+                        it.copy(
+                            phase = DuelPhase.HOST_WAITING,
+                            opponentName = "",
+                            reconnectGraceSecondsLeft = 0,
+                            reconnectGraceReason = null,
+                            statusText = t("Соперник не вернулся. Ждём нового (1/2)…", "Rival timed out. Waiting for a new player (1/2)…")
+                        )
+                    }
+                    if (finalSt.hostTransport == DuelTransport.BLUETOOTH) {
+                        refreshBleAdvertising()
+                    }
+                } else {
+                    _state.update {
+                        it.copy(
+                            phase = DuelPhase.IDLE,
+                            opponentName = "",
+                            reconnectGraceSecondsLeft = 0,
+                            reconnectGraceReason = null,
+                            errorText = t("Связь оборвалась (таймаут $DISCONNECT_GRACE_SECONDS сек.).", "Connection lost (${DISCONNECT_GRACE_SECONDS}s timeout).")
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private fun triggerProtocolAutoReconnect() {
+        val cur = _state.value
+        if (isIntentionalLeave || (cur.phase != DuelPhase.PLAYING && cur.phase != DuelPhase.CONNECTED_LOBBY)) return
+        if (autoReconnectJob?.isActive == true) return
+
+        autoReconnectJob = scope.launch {
+            while (isActive && System.currentTimeMillis() < activeGraceDeadlineMs) {
+                val st = _state.value
+                if (st.phase != DuelPhase.PLAYING && st.phase != DuelPhase.CONNECTED_LOBBY) return@launch
+                if (isAppInBackground) {
+                    delay(500L)
+                    continue
+                }
+                when (st.hostTransport) {
+                    DuelTransport.WIFI -> {
+                        if (st.isHost) {
+                            if (tcpServer == null || tcpServer?.isClosed == true) {
+                                restartWifiHostAcceptForRejoin()
+                            }
+                            if (tcpSocket != null && tcpSocket?.isClosed == false && writer != null) return@launch
+                        } else if (lastWifiHost.isNotBlank() && lastWifiPort in 1..65535) {
+                            val ok = tryReconnectWifiClientOnce(lastWifiHost, lastWifiPort)
+                            if (ok) return@launch
+                        }
+                    }
+                    DuelTransport.BLUETOOTH -> {
+                        if (st.isHost) {
+                            if (connectedBleClient != null) return@launch
+                        } else if (lastBleAddress.isNotBlank()) {
+                            if (clientGatt != null && clientWriteChar != null) return@launch
+                            connectBleRoom(lastBleAddress, st.localName.ifBlank { t("Игрок", "Player") }, isRejoin = true)
+                            delay(2500L)
+                            continue
+                        }
+                    }
+                    DuelTransport.ONLINE -> {
+                        // Online WebSocket uses the exact same 15s grace window
+                    }
+                }
+                delay(1200L)
+            }
+        }
+    }
+
+    private fun restartWifiHostAcceptForRejoin() {
+        val prev = tcpServer
+        if (prev != null && !prev.isClosed) return
+        val targetPort = lastHostTcpPort.takeIf { it in 1..65535 } ?: DEFAULT_TCP_PORT
+        acceptJob?.cancel()
+        acceptJob = scope.launch {
+            runCatching {
+                val bindAll = InetAddress.getByName("0.0.0.0")
+                val server = ServerSocket().apply {
+                    reuseAddress = true
+                    bind(InetSocketAddress(bindAll, targetPort))
+                }
+                tcpServer = server
+                acceptWifiClientsLoop(server)
+            }
+        }
+    }
+
+    private fun tryReconnectWifiClientOnce(host: String, port: Int): Boolean {
+        return runCatching {
+            val st = _state.value
+            val sock = openClientSocketOverWifi(host, port)
+            sock.tcpNoDelay = true
+            sock.keepAlive = true
+            runCatching { tcpSocket?.close() }
+            tcpSocket = sock
+            val w = attachTcpStreams(
+                socket = sock,
+                input = sock.getInputStream(),
+                output = sock.getOutputStream(),
+                isHostSide = false
+            )
+            synchronized(w) {
+                w.write("REJOIN|${escape(st.localName)}|${st.seed}|${st.localScore}|${escape(st.localProgress)}\n")
+                w.flush()
+            }
+            true
+        }.getOrDefault(false)
     }
 
     // =========================================================================
@@ -339,10 +619,46 @@ class LocalDuelManager(context: Context) {
     fun stopDiscoveryOnly() {
         scanTimeoutJob?.cancel(); scanTimeoutJob = null
         udpListenJob?.cancel(); udpListenJob = null
+        udpProbeJob?.cancel(); udpProbeJob = null
         pruneRoomsJob?.cancel(); pruneRoomsJob = null
         stopNsdDiscovery()
         stopBleDiscovery()
+        if (_state.value.phase == DuelPhase.IDLE) {
+            releaseMulticastLock()
+        }
         _state.update { it.copy(isScanning = false) }
+    }
+
+    private fun acquireMulticastLock() {
+        runCatching {
+            val wm = appContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager ?: return
+            val lock = multicastLock ?: wm.createMulticastLock("chillbox_wifi_duel").apply {
+                setReferenceCounted(false)
+                multicastLock = this
+            }
+            if (!lock.isHeld) lock.acquire()
+        }
+    }
+
+    private fun releaseMulticastLock() {
+        runCatching {
+            multicastLock?.let { if (it.isHeld) it.release() }
+        }
+    }
+
+    private fun findWifiNetwork(): Network? {
+        return runCatching {
+            val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return null
+            val nets = cm.allNetworks
+            nets.firstOrNull { net ->
+                val caps = cm.getNetworkCapabilities(net)
+                caps != null &&
+                    caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) &&
+                    !caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+            } ?: nets.firstOrNull { net ->
+                cm.getNetworkCapabilities(net)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+            }
+        }.getOrNull()
     }
 
     private fun startRoomPruner() {
@@ -360,14 +676,17 @@ class LocalDuelManager(context: Context) {
     }
 
     private fun startWifiDiscovery() {
+        acquireMulticastLock()
+
+        // 1) Passive broadcast listener on UDP_DISCOVERY_PORT (0.0.0.0)
         udpListenJob = scope.launch {
             var socket: DatagramSocket? = null
             try {
                 socket = DatagramSocket(null).apply {
                     reuseAddress = true
                     broadcast = true
-                    soTimeout = 2000
-                    bind(InetSocketAddress(UDP_DISCOVERY_PORT))
+                    soTimeout = 1500
+                    bind(InetSocketAddress(InetAddress.getByName("0.0.0.0"), UDP_DISCOVERY_PORT))
                 }
                 val buf = ByteArray(1024)
                 while (isActive) {
@@ -387,6 +706,49 @@ class LocalDuelManager(context: Context) {
             }
         }
 
+        // 2) Active UDP ping probe: sends CHILLBOX_PING over Wi-Fi so hosts reply UNICAST directly
+        udpProbeJob?.cancel()
+        udpProbeJob = scope.launch {
+            var probeSock: DatagramSocket? = null
+            try {
+                probeSock = DatagramSocket().apply {
+                    broadcast = true
+                    soTimeout = 600
+                }
+                val wifiNet = findWifiNetwork()
+                if (wifiNet != null) {
+                    runCatching { wifiNet.bindSocket(probeSock) }
+                }
+                val pingBytes = MAGIC_PING.toByteArray(Charsets.UTF_8)
+                val recvBuf = ByteArray(1024)
+                while (isActive && _state.value.phase == DuelPhase.IDLE) {
+                    val targets = getAllBroadcastAddresses()
+                    for (addr in targets) {
+                        runCatching {
+                            probeSock.send(DatagramPacket(pingBytes, pingBytes.size, addr, UDP_DISCOVERY_PORT))
+                        }
+                    }
+                    val waitEnd = System.currentTimeMillis() + 1200L
+                    while (isActive && System.currentTimeMillis() < waitEnd) {
+                        try {
+                            val rp = DatagramPacket(recvBuf, recvBuf.size)
+                            probeSock.receive(rp)
+                            val msg = String(rp.data, 0, rp.length, Charsets.UTF_8).trim()
+                            val senderIp = rp.address.hostAddress ?: continue
+                            parseWifiBeacon(msg, senderIp)
+                        } catch (_: Exception) {
+                            break
+                        }
+                    }
+                    delay(400L)
+                }
+            } catch (_: Exception) {
+            } finally {
+                runCatching { probeSock?.close() }
+            }
+        }
+
+        // 3) DNS-SD / mDNS (NsdManager) discovery with TXT attribute + legacy name fallback
         runCatching {
             val mgr = appContext.getSystemService(Context.NSD_SERVICE) as? NsdManager
             nsdManager = mgr
@@ -394,36 +756,8 @@ class LocalDuelManager(context: Context) {
                 override fun onDiscoveryStarted(regType: String) {}
                 override fun onServiceFound(service: NsdServiceInfo) {
                     if (!service.serviceType.contains("chillbox")) return
-                    @Suppress("DEPRECATION")
-                    runCatching {
-                        mgr?.resolveService(service, object : NsdManager.ResolveListener {
-                            override fun onResolveFailed(serviceInfo: NsdServiceInfo, errorCode: Int) {}
-                            override fun onServiceResolved(info: NsdServiceInfo) {
-                                @Suppress("DEPRECATION")
-                                val hostIp = info.host?.hostAddress ?: return
-                                val port = info.port
-                                val localIp = getLocalWifiIp()
-                                if (localIp.isNotEmpty() && hostIp == localIp) return
-                                val parts = info.serviceName.split("~")
-                                val roomName = parts.getOrNull(1)?.ifBlank { info.serviceName } ?: info.serviceName
-                                val game = parts.getOrNull(2)?.let { runCatching { HubGame.valueOf(it) }.getOrNull() } ?: HubGame.TETRIS
-                                val players = parts.getOrNull(3)?.toIntOrNull()?.coerceIn(1, 2) ?: 1
-                                val hostName = parts.getOrNull(4)?.ifBlank { t("Хост", "Host") } ?: t("Хост", "Host")
-                                upsertDiscoveredRoom(
-                                    DiscoveredRoom(
-                                        id = "wifi_$hostIp:$port",
-                                        roomName = roomName,
-                                        hostName = hostName,
-                                        game = game,
-                                        playersCount = players,
-                                        maxPlayers = 2,
-                                        transport = DuelTransport.WIFI,
-                                        hostAddress = hostIp,
-                                        port = port
-                                    )
-                                )
-                            }
-                        })
+                    scope.launch {
+                        resolveNsdSerialized(mgr, service)
                     }
                 }
                 override fun onServiceLost(service: NsdServiceInfo) {}
@@ -436,6 +770,62 @@ class LocalDuelManager(context: Context) {
         }
     }
 
+    private fun resolveNsdSerialized(mgr: NsdManager?, service: NsdServiceInfo) {
+        if (mgr == null) return
+        synchronized(nsdResolveLock) {
+            @Suppress("DEPRECATION")
+            runCatching {
+                mgr.resolveService(service, object : NsdManager.ResolveListener {
+                    override fun onResolveFailed(serviceInfo: NsdServiceInfo, errorCode: Int) {}
+                    override fun onServiceResolved(info: NsdServiceInfo) {
+                        val hostIp = extractIpv4FromNsd(info) ?: return
+                        val port = info.port
+                        if (port !in 1..65535) return
+                        if (hostIp in getAllLocalIpv4s()) return
+
+                        val attrs = info.attributes
+                        val attrRoom = attrs["r"]?.let { String(it, Charsets.UTF_8) }?.trim().orEmpty()
+                        val attrHost = attrs["h"]?.let { String(it, Charsets.UTF_8) }?.trim().orEmpty()
+                        val attrGame = attrs["g"]?.let { String(it, Charsets.UTF_8) }?.trim().orEmpty()
+                        val attrPlayers = attrs["p"]?.let { String(it, Charsets.UTF_8) }?.toIntOrNull()
+
+                        val parts = info.serviceName.split("~")
+                        val roomName = attrRoom.ifBlank { parts.getOrNull(1)?.ifBlank { info.serviceName } ?: info.serviceName }
+                        val gameName = attrGame.ifBlank { parts.getOrNull(2).orEmpty() }
+                        val game = runCatching { HubGame.valueOf(gameName) }.getOrNull() ?: HubGame.TETRIS
+                        val players = (attrPlayers ?: parts.getOrNull(3)?.toIntOrNull() ?: 1).coerceIn(1, 2)
+                        val hostName = attrHost.ifBlank { parts.getOrNull(4)?.ifBlank { t("Хост", "Host") } ?: t("Хост", "Host") }
+
+                        upsertDiscoveredRoom(
+                            DiscoveredRoom(
+                                id = "wifi_$hostIp:$port",
+                                roomName = roomName,
+                                hostName = hostName,
+                                game = game,
+                                playersCount = players,
+                                maxPlayers = 2,
+                                transport = DuelTransport.WIFI,
+                                hostAddress = hostIp,
+                                port = port
+                            )
+                        )
+                    }
+                })
+            }
+        }
+    }
+
+    private fun extractIpv4FromNsd(info: NsdServiceInfo): String? {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            val v4 = info.hostAddresses.firstOrNull { it is Inet4Address && !it.isLoopbackAddress }
+            if (v4 != null) return v4.hostAddress
+        }
+        @Suppress("DEPRECATION")
+        val legacy = info.host
+        if (legacy is Inet4Address && !legacy.isLoopbackAddress) return legacy.hostAddress
+        return legacy?.hostAddress?.takeIf { !it.contains(":") }
+    }
+
     private fun parseWifiBeacon(msg: String, senderIp: String) {
         val parts = msg.split("|")
         if (parts.size < 7 || parts[0] != MAGIC_BEACON) return
@@ -445,8 +835,7 @@ class LocalDuelManager(context: Context) {
         val players = parts[4].toIntOrNull()?.coerceIn(1, 2) ?: 1
         val maxPlayers = parts[5].toIntOrNull()?.coerceIn(2, 2) ?: 2
         val tcpPort = parts[6].toIntOrNull() ?: return
-        val localIp = getLocalWifiIp()
-        if (localIp.isNotEmpty() && senderIp == localIp) return
+        if (senderIp in getAllLocalIpv4s()) return
 
         upsertDiscoveredRoom(
             DiscoveredRoom(
@@ -562,15 +951,36 @@ class LocalDuelManager(context: Context) {
 
     fun hostRoom(roomNameInput: String, playerName: String, game: HubGame) {
         leaveSession()
+        isIntentionalLeave = false
         refreshRadioStatus()
         val transport = _state.value.hostTransport
-        val safePlayer = sanitize(playerName.ifBlank { t("Игрок", "Player") })
-        val safeRoom = sanitize(roomNameInput.ifBlank { "$safePlayer • ${game.title}" })
+        val rawPlayer = sanitize(playerName.ifBlank { t("Игрок", "Player") })
+        val safePlayer = if (ProfanityFilter.containsProfanity(rawPlayer)) t("Игрок", "Player") else rawPlayer
+        val rawRoom = sanitize(roomNameInput.ifBlank { "$safePlayer • ${game.title}" })
+        if (roomNameInput.isNotBlank() && ProfanityFilter.containsProfanity(rawRoom)) {
+            _state.update {
+                it.copy(errorText = t("Название комнаты содержит недопустимые слова.", "Room name contains inappropriate language."))
+            }
+            return
+        }
+        val safeRoom = rawRoom
         val ipHint = if (transport == DuelTransport.WIFI) getLocalWifiIp() else ""
 
         if (transport == DuelTransport.WIFI && !_state.value.isWifiEnabled) {
             _state.update {
                 it.copy(errorText = t("Включи Wi-Fi или точку доступа, чтобы создать комнату.", "Turn on Wi-Fi or your hotspot to create a room."))
+            }
+            return
+        }
+
+        if (transport == DuelTransport.ONLINE) {
+            _state.update {
+                it.copy(
+                    errorText = t(
+                        "Онлайн-комната готова к подключению к серверу ChillBoxServer! Как только сервер будет запущен, здесь появится 6-значный код комнаты.",
+                        "Online rooms are ready for ChillBoxServer! Once your server is live, a 6-character room code will appear here."
+                    )
+                )
             }
             return
         }
@@ -618,45 +1028,92 @@ class LocalDuelManager(context: Context) {
             )
         }
 
-        if (transport == DuelTransport.WIFI) {
-            startWifiHost(safeRoom, safePlayer, game)
-        } else {
-            startBleHost()
+        when (transport) {
+            DuelTransport.WIFI -> startWifiHost(safeRoom, safePlayer, game)
+            DuelTransport.BLUETOOTH -> startBleHost()
+            DuelTransport.ONLINE -> {
+                _state.update {
+                    it.copy(
+                        phase = DuelPhase.IDLE,
+                        isHost = false,
+                        errorText = t(
+                            "Онлайн-сервер ChillBox (chillbox.proxvostkrg.netcraze.link) подключается в следующем шаге обновления. Пока можно играть по Wi-Fi и Bluetooth!",
+                            "ChillBox Online server is being wired up in the next step. Wi-Fi and Bluetooth duels are ready right now!"
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    private fun openHostServerSocket(): ServerSocket {
+        val bindAll = InetAddress.getByName("0.0.0.0")
+        return runCatching {
+            ServerSocket().apply {
+                reuseAddress = true
+                bind(InetSocketAddress(bindAll, DEFAULT_TCP_PORT))
+            }
+        }.getOrElse {
+            ServerSocket().apply {
+                reuseAddress = true
+                bind(InetSocketAddress(bindAll, 0))
+            }
+        }
+    }
+
+    private fun buildWifiBeaconPayload(tcpPort: Int): String {
+        val st = _state.value
+        val playersCount = if (st.phase == DuelPhase.CONNECTED_LOBBY || st.phase == DuelPhase.PLAYING) 2 else 1
+        return "$MAGIC_BEACON|${escape(st.roomName)}|${escape(st.localName)}|${st.selectedGame.name}|$playersCount|2|$tcpPort"
+    }
+
+    private fun acceptWifiClientsLoop(server: ServerSocket) {
+        while (!server.isClosed) {
+            val client = server.accept()
+            client.tcpNoDelay = true
+            client.keepAlive = true
+            val st = _state.value
+            val curPhase = st.phase
+            val awaitingRejoin = (curPhase == DuelPhase.PLAYING || curPhase == DuelPhase.CONNECTED_LOBBY) &&
+                (tcpSocket == null || tcpSocket?.isClosed == true || st.reconnectGraceSecondsLeft > 0)
+            val canAccept = (curPhase == DuelPhase.HOST_WAITING) || awaitingRejoin
+            val alreadyHasHealthyGuest = !awaitingRejoin && tcpSocket != null && tcpSocket?.isClosed == false && curPhase != DuelPhase.HOST_WAITING
+            if (!canAccept || alreadyHasHealthyGuest) {
+                runCatching {
+                    val w = BufferedWriter(OutputStreamWriter(client.getOutputStream(), Charsets.UTF_8))
+                    w.write("FULL\n")
+                    w.flush()
+                    client.close()
+                }
+                continue
+            }
+            runCatching { tcpSocket?.close() }
+            tcpSocket = client
+            attachTcpStreams(
+                socket = client,
+                input = client.getInputStream(),
+                output = client.getOutputStream(),
+                isHostSide = true
+            )
         }
     }
 
     private fun startWifiHost(roomName: String, hostName: String, game: HubGame) {
+        acquireMulticastLock()
         acceptJob = scope.launch {
             try {
-                val server = ServerSocket(0)
+                val server = openHostServerSocket()
                 tcpServer = server
                 val port = server.localPort
+                lastHostTcpPort = port
                 val ip = getLocalWifiIp()
                 _state.update { it.copy(hostIpHint = if (ip.isNotEmpty()) "$ip:$port" else ":$port") }
 
                 registerNsdService(roomName, hostName, game, port)
                 startUdpBeacon(port)
+                startUdpPingResponder(port)
 
-                while (isActive) {
-                    val client = server.accept()
-                    client.tcpNoDelay = true
-                    if (_state.value.phase != DuelPhase.HOST_WAITING) {
-                        runCatching {
-                            val w = BufferedWriter(OutputStreamWriter(client.getOutputStream(), Charsets.UTF_8))
-                            w.write("FULL\n")
-                            w.flush()
-                            client.close()
-                        }
-                        continue
-                    }
-                    tcpSocket = client
-                    attachTcpStreams(
-                        input = client.getInputStream(),
-                        output = client.getOutputStream(),
-                        isHostSide = true
-                    )
-                    break
-                }
+                acceptWifiClientsLoop(server)
             } catch (_: Exception) {
                 if (_state.value.phase == DuelPhase.HOST_WAITING) {
                     _state.update {
@@ -673,30 +1130,83 @@ class LocalDuelManager(context: Context) {
     private fun startUdpBeacon(tcpPort: Int) {
         udpBeaconJob?.cancel()
         udpBeaconJob = scope.launch {
-            var ds: DatagramSocket? = null
+            var plainDs: DatagramSocket? = null
+            var wifiDs: DatagramSocket? = null
             try {
-                ds = DatagramSocket().apply { broadcast = true }
-                val bcastAddr = InetAddress.getByName("255.255.255.255")
+                plainDs = DatagramSocket().apply { broadcast = true }
+                val wifiNet = findWifiNetwork()
+                if (wifiNet != null) {
+                    wifiDs = runCatching {
+                        DatagramSocket().apply {
+                            broadcast = true
+                            wifiNet.bindSocket(this)
+                        }
+                    }.getOrNull()
+                }
                 while (isActive) {
                     val st = _state.value
                     if (st.phase != DuelPhase.HOST_WAITING && st.phase != DuelPhase.CONNECTED_LOBBY) break
-                    val playersCount = if (st.phase == DuelPhase.CONNECTED_LOBBY) 2 else 1
-                    val payload = "$MAGIC_BEACON|${escape(st.roomName)}|${escape(st.localName)}|${st.selectedGame.name}|$playersCount|2|$tcpPort"
-                    val bytes = payload.toByteArray(Charsets.UTF_8)
-                    runCatching {
-                        ds.send(DatagramPacket(bytes, bytes.size, bcastAddr, UDP_DISCOVERY_PORT))
-                    }
-                    val subnetBcast = getSubnetBroadcastAddress()
-                    if (subnetBcast != null && subnetBcast != bcastAddr) {
+                    val bytes = buildWifiBeaconPayload(tcpPort).toByteArray(Charsets.UTF_8)
+                    val targets = getAllBroadcastAddresses()
+                    for (addr in targets) {
                         runCatching {
-                            ds.send(DatagramPacket(bytes, bytes.size, subnetBcast, UDP_DISCOVERY_PORT))
+                            plainDs.send(DatagramPacket(bytes, bytes.size, addr, UDP_DISCOVERY_PORT))
+                        }
+                        if (wifiDs != null) {
+                            runCatching {
+                                wifiDs.send(DatagramPacket(bytes, bytes.size, addr, UDP_DISCOVERY_PORT))
+                            }
                         }
                     }
-                    delay(if (playersCount >= 2) 2500L else 1500L)
+                    val freshIp = getLocalWifiIp()
+                    if (freshIp.isNotEmpty() && st.hostIpHint != "$freshIp:$tcpPort") {
+                        _state.update { it.copy(hostIpHint = "$freshIp:$tcpPort") }
+                    }
+                    delay(if (st.phase == DuelPhase.CONNECTED_LOBBY) 2500L else 1200L)
                 }
             } catch (_: Exception) {
             } finally {
-                runCatching { ds?.close() }
+                runCatching { plainDs?.close() }
+                runCatching { wifiDs?.close() }
+            }
+        }
+    }
+
+    private fun startUdpPingResponder(tcpPort: Int) {
+        udpResponderJob?.cancel()
+        udpResponderJob = scope.launch {
+            var sock: DatagramSocket? = null
+            try {
+                sock = DatagramSocket(null).apply {
+                    reuseAddress = true
+                    broadcast = true
+                    soTimeout = 1500
+                    bind(InetSocketAddress(InetAddress.getByName("0.0.0.0"), UDP_DISCOVERY_PORT))
+                }
+                val buf = ByteArray(512)
+                while (isActive) {
+                    val st = _state.value
+                    if (st.phase != DuelPhase.HOST_WAITING && st.phase != DuelPhase.CONNECTED_LOBBY) break
+                    try {
+                        val p = DatagramPacket(buf, buf.size)
+                        sock.receive(p)
+                        val msg = String(p.data, 0, p.length, Charsets.UTF_8).trim()
+                        if (msg == MAGIC_PING) {
+                            val replyBytes = buildWifiBeaconPayload(tcpPort).toByteArray(Charsets.UTF_8)
+                            runCatching {
+                                sock.send(DatagramPacket(replyBytes, replyBytes.size, p.address, p.port))
+                            }
+                            runCatching {
+                                sock.send(DatagramPacket(replyBytes, replyBytes.size, p.address, UDP_DISCOVERY_PORT))
+                            }
+                        }
+                    } catch (_: Exception) {
+                        // timeout tick
+                    }
+                }
+            } catch (_: Exception) {
+            } finally {
+                runCatching { sock?.close() }
             }
         }
     }
@@ -706,9 +1216,13 @@ class LocalDuelManager(context: Context) {
             val mgr = appContext.getSystemService(Context.NSD_SERVICE) as? NsdManager ?: return
             nsdManager = mgr
             val info = NsdServiceInfo().apply {
-                serviceName = "CB~${roomName.take(18)}~${game.name}~1~${hostName.take(12)}"
+                serviceName = "ChillBox-$port"
                 serviceType = NSD_SERVICE_TYPE
                 setPort(port)
+                setAttribute("r", roomName.take(24))
+                setAttribute("h", hostName.take(18))
+                setAttribute("g", game.name)
+                setAttribute("p", "1")
             }
             val listener = object : NsdManager.RegistrationListener {
                 override fun onServiceRegistered(serviceInfo: NsdServiceInfo) {}
@@ -777,7 +1291,9 @@ class LocalDuelManager(context: Context) {
                 }
                 if (descriptor.uuid == CCCD_UUID) {
                     val cur = _state.value
-                    if (connectedBleClient == null && cur.phase == DuelPhase.HOST_WAITING) {
+                    val canRejoinBle = connectedBleClient == null &&
+                        (cur.phase == DuelPhase.HOST_WAITING || cur.phase == DuelPhase.PLAYING || cur.phase == DuelPhase.CONNECTED_LOBBY)
+                    if (canRejoinBle) {
                         connectedBleClient = device
                     } else if (connectedBleClient != null && connectedBleClient?.address != device.address) {
                         // Room already full (2/2)! Send FULL notice to the extra device
@@ -801,7 +1317,8 @@ class LocalDuelManager(context: Context) {
                 if (characteristic.uuid != BT_CHAR_C2H || value == null) return
 
                 val curClient = connectedBleClient
-                if (curClient == null && _state.value.phase == DuelPhase.HOST_WAITING) {
+                val stPhase = _state.value.phase
+                if (curClient == null && (stPhase == DuelPhase.HOST_WAITING || stPhase == DuelPhase.PLAYING || stPhase == DuelPhase.CONNECTED_LOBBY)) {
                     connectedBleClient = device
                 } else if (curClient != null && curClient.address != device.address) {
                     sendBleImmediateToDevice(device, "FULL\n".toByteArray(Charsets.UTF_8))
@@ -942,6 +1459,7 @@ class LocalDuelManager(context: Context) {
     // =========================================================================
 
     fun joinRoom(room: DiscoveredRoom, playerName: String) {
+        isIntentionalLeave = false
         if (room.isFull) {
             _state.update {
                 it.copy(errorText = t("Тут уже двое (2/2). Поищем ещё?", "Two players already (2/2). Shall we keep looking?"))
@@ -973,18 +1491,26 @@ class LocalDuelManager(context: Context) {
     }
 
     fun joinWifiByManualAddress(addressInput: String, playerName: String) {
-        val cleaned = addressInput.trim()
-        val parts = cleaned.split(":")
-        val host = parts.getOrNull(0)?.trim().orEmpty()
-        val port = parts.getOrNull(1)?.trim()?.toIntOrNull() ?: 0
-        if (host.isEmpty() || port !in 1..65535) {
+        val normalized = addressInput.trim().replace(',', '.')
+        val ipMatch = Regex("(\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}\\.\\d{1,3})(?:\\s*[:\\s]\\s*(\\d{1,5}))?").find(normalized)
+        val host = ipMatch?.groupValues?.getOrNull(1).orEmpty()
+        val parsedPort = ipMatch?.groupValues?.getOrNull(2)?.toIntOrNull()
+        val port = parsedPort ?: DEFAULT_TCP_PORT
+        val validOctets = host.split(".").let { octs -> octs.size == 4 && octs.all { it.toIntOrNull() in 0..255 } }
+        if (!validOctets || port !in 1..65535) {
             _state.update {
-                it.copy(errorText = t("Введи адрес в формате IP:ПОРТ. Подсмотри его у хозяина комнаты.", "Ask the host for the room address and enter it as IP:PORT."))
+                it.copy(
+                    errorText = t(
+                        "Введи IP комнаты (например 192.168.1.10 или 192.168.1.10:$DEFAULT_TCP_PORT).",
+                        "Enter the room IP (e.g. 192.168.1.10 or 192.168.1.10:$DEFAULT_TCP_PORT)."
+                    )
+                )
             }
             return
         }
         stopDiscoveryOnly()
-        val safePlayer = sanitize(playerName.ifBlank { t("Игрок", "Player") })
+        val rawPlayer = sanitize(playerName.ifBlank { t("Игрок", "Player") })
+        val safePlayer = if (ProfanityFilter.containsProfanity(rawPlayer)) t("Игрок", "Player") else rawPlayer
         _state.update {
             it.copy(
                 phase = DuelPhase.CLIENT_JOINING,
@@ -1000,36 +1526,77 @@ class LocalDuelManager(context: Context) {
         connectWifiDirect(host, port, safePlayer)
     }
 
+    private fun openClientSocketOverWifi(host: String, port: Int): Socket {
+        val addr = InetSocketAddress(InetAddress.getByName(host), port)
+        val wifiNet = findWifiNetwork()
+        if (wifiNet != null) {
+            val bound = runCatching {
+                wifiNet.socketFactory.createSocket().apply {
+                    connect(addr, 4000)
+                }
+            }.getOrNull()
+            if (bound != null) return bound
+        }
+        return Socket().apply {
+            connect(addr, 4500)
+        }
+    }
+
     private fun connectWifiDirect(host: String, port: Int, playerName: String) {
+        lastWifiHost = host
+        lastWifiPort = port
+        isIntentionalLeave = false
         connectJob?.cancel()
         connectJob = scope.launch {
             try {
-                val sock = Socket()
-                sock.connect(InetSocketAddress(host, port), 4500)
+                val sock = openClientSocketOverWifi(host, port)
                 sock.tcpNoDelay = true
+                sock.keepAlive = true
+                runCatching { tcpSocket?.close() }
                 tcpSocket = sock
-                attachTcpStreams(
+                val w = attachTcpStreams(
+                    socket = sock,
                     input = sock.getInputStream(),
                     output = sock.getOutputStream(),
                     isHostSide = false
                 )
-                sendPacket("JOIN|${escape(playerName)}")
-            } catch (_: Exception) {
-                _state.update {
-                    it.copy(
-                        phase = DuelPhase.IDLE,
-                        errorText = t(
-                            "Пока не получается. Проверь, что оба телефона в одной сети Wi-Fi.",
-                            "I couldn’t connect. Check that both devices are on the same Wi-Fi network."
+                synchronized(w) {
+                    w.write("JOIN|${escape(playerName)}\n")
+                    w.flush()
+                }
+                delay(6000L)
+                if (_state.value.phase == DuelPhase.CLIENT_JOINING) {
+                    runCatching { sock.close() }
+                    _state.update {
+                        it.copy(
+                            phase = DuelPhase.IDLE,
+                            errorText = t(
+                                "Соединение установилось, но комната не ответила. Проверь порт и попробуй создать комнату заново.",
+                                "Connected, but the room didn’t respond. Check the port or recreate the room."
+                            )
                         )
-                    )
+                    }
+                }
+            } catch (_: Exception) {
+                if (_state.value.phase == DuelPhase.CLIENT_JOINING) {
+                    _state.update {
+                        it.copy(
+                            phase = DuelPhase.IDLE,
+                            errorText = t(
+                                "Не удалось подключиться к $host:$port. Проверь, что оба телефона в одной Wi-Fi сети, отключён VPN и в настройках роутера выключена изоляция клиентов (AP Isolation).",
+                                "Couldn’t connect to $host:$port. Make sure both devices share the same Wi-Fi network, VPN is off, and router AP Isolation is disabled."
+                            )
+                        )
+                    }
                 }
             }
         }
     }
 
     @SuppressLint("MissingPermission")
-    private fun connectBleRoom(btAddress: String, playerName: String) {
+    private fun connectBleRoom(btAddress: String, playerName: String, isRejoin: Boolean = false) {
+        lastBleAddress = btAddress
+        isIntentionalLeave = false
         if (!hasBluetoothPermissions()) {
             _state.update {
                 it.copy(
@@ -1110,14 +1677,27 @@ class LocalDuelManager(context: Context) {
                         gatt.writeDescriptor(cccd)
                     }
                 }.getOrDefault(false)
+                val sendInitialHandshake = {
+                    val st = _state.value
+                    if (isRejoin && (st.phase == DuelPhase.PLAYING || st.phase == DuelPhase.CONNECTED_LOBBY)) {
+                        sendPacket("REJOIN|${escape(st.localName)}|${st.seed}|${st.localScore}|${escape(st.localProgress)}")
+                    } else {
+                        sendPacket("JOIN|${escape(clientPendingJoinName)}")
+                    }
+                }
                 if (!descOk) {
-                    sendPacket("JOIN|${escape(clientPendingJoinName)}")
+                    sendInitialHandshake()
                 }
             }
 
             override fun onDescriptorWrite(gatt: BluetoothGatt, descriptor: BluetoothGattDescriptor, status: Int) {
                 if (descriptor.uuid == CCCD_UUID) {
-                    sendPacket("JOIN|${escape(clientPendingJoinName)}")
+                    val st = _state.value
+                    if (isRejoin && (st.phase == DuelPhase.PLAYING || st.phase == DuelPhase.CONNECTED_LOBBY)) {
+                        sendPacket("REJOIN|${escape(st.localName)}|${st.seed}|${st.localScore}|${escape(st.localProgress)}")
+                    } else {
+                        sendPacket("JOIN|${escape(clientPendingJoinName)}")
+                    }
                 }
             }
 
@@ -1294,11 +1874,13 @@ class LocalDuelManager(context: Context) {
     // =========================================================================
 
     private fun attachTcpStreams(
+        socket: Socket,
         input: java.io.InputStream,
         output: java.io.OutputStream,
         isHostSide: Boolean
-    ) {
-        writer = BufferedWriter(OutputStreamWriter(output, Charsets.UTF_8))
+    ): BufferedWriter {
+        val w = BufferedWriter(OutputStreamWriter(output, Charsets.UTF_8))
+        writer = w
         readerJob?.cancel()
         readerJob = scope.launch {
             val reader = BufferedReader(InputStreamReader(input, Charsets.UTF_8))
@@ -1309,40 +1891,35 @@ class LocalDuelManager(context: Context) {
                 }
             } catch (_: Exception) {
             } finally {
-                handleRemoteDisconnect()
+                if (tcpSocket === socket) {
+                    runCatching { socket.close() }
+                    tcpSocket = null
+                    writer = null
+                    handleRemoteDisconnect()
+                }
             }
         }
+        return w
     }
 
     private fun handleRemoteDisconnect() {
+        if (isIntentionalLeave) return
         val cur = _state.value
-        if (cur.phase == DuelPhase.PLAYING) {
+        if (cur.phase == DuelPhase.PLAYING || cur.phase == DuelPhase.CONNECTED_LOBBY) {
+            val reason = if (isAppInBackground) {
+                t("Пауза (свёрнуто)", "Paused (background)")
+            } else {
+                t("Переподключение…", "Reconnecting…")
+            }
+            startDisconnectGraceTimer(reason = reason, preferLocalLossOnTimeout = isAppInBackground)
+            triggerProtocolAutoReconnect()
+        } else if (cur.phase == DuelPhase.CLIENT_JOINING) {
             _state.update {
                 it.copy(
-                    phase = DuelPhase.FINISHED,
-                    result = DuelResult.OPPONENT_LEFT,
-                    statusText = t("Соперник пропал со связи", "Your rival lost connection")
+                    phase = DuelPhase.IDLE,
+                    opponentName = "",
+                    errorText = t("Связь оборвалась.", "We lost the connection.")
                 )
-            }
-        } else if (cur.phase == DuelPhase.CONNECTED_LOBBY || cur.phase == DuelPhase.CLIENT_JOINING) {
-            if (cur.isHost && cur.hostTransport == DuelTransport.BLUETOOTH) {
-                // Host stays open in HOST_WAITING so another player can join!
-                _state.update {
-                    it.copy(
-                        phase = DuelPhase.HOST_WAITING,
-                        opponentName = "",
-                        statusText = t("Соперник вышел. Ждём нового (1/2)…", "Your rival left. Waiting for a new player (1/2)…")
-                    )
-                }
-                refreshBleAdvertising()
-            } else {
-                _state.update {
-                    it.copy(
-                        phase = DuelPhase.IDLE,
-                        opponentName = "",
-                        errorText = t("Связь оборвалась.", "We lost the connection.")
-                    )
-                }
             }
         }
     }
@@ -1350,7 +1927,56 @@ class LocalDuelManager(context: Context) {
     private fun handleIncomingPacket(line: String, isHostSide: Boolean) {
         if (line.isBlank()) return
         val parts = line.split("|")
-        when (parts[0]) {
+        val cmd = parts[0]
+        if (cmd != "BG" && cmd != "BYE" && cmd != "FULL" && _state.value.reconnectGraceSecondsLeft > 0) {
+            cancelGraceTimers(clearBanner = true)
+        }
+        when (cmd) {
+            "BG" -> {
+                val cur = _state.value
+                if (cur.phase == DuelPhase.PLAYING || cur.phase == DuelPhase.CONNECTED_LOBBY) {
+                    startDisconnectGraceTimer(
+                        reason = t("Соперник свернул игру", "Rival paused"),
+                        preferLocalLossOnTimeout = false
+                    )
+                }
+            }
+
+            "FG" -> {
+                cancelGraceTimers(clearBanner = true)
+            }
+
+            "REJOIN" -> if (isHostSide) {
+                val guestName = unescape(parts.getOrNull(1).orEmpty()).ifBlank { _state.value.opponentName.ifBlank { t("Соперник", "Rival") } }
+                val oppScore = parts.getOrNull(3)?.toIntOrNull()
+                val oppProg = unescape(parts.getOrNull(4).orEmpty())
+                cancelGraceTimers(clearBanner = true)
+                val st = _state.value
+                _state.update {
+                    it.copy(
+                        opponentName = guestName,
+                        opponentScore = oppScore ?: it.opponentScore,
+                        opponentProgress = oppProg.ifBlank { it.opponentProgress },
+                        reconnectGraceSecondsLeft = 0,
+                        reconnectGraceReason = null
+                    )
+                }
+                sendPacket("REJOIN_OK|${st.localScore}|${escape(st.localProgress)}")
+            }
+
+            "REJOIN_OK" -> if (!isHostSide) {
+                val hostScore = parts.getOrNull(1)?.toIntOrNull()
+                val hostProg = unescape(parts.getOrNull(2).orEmpty())
+                cancelGraceTimers(clearBanner = true)
+                _state.update {
+                    it.copy(
+                        opponentScore = hostScore ?: it.opponentScore,
+                        opponentProgress = hostProg.ifBlank { it.opponentProgress },
+                        reconnectGraceSecondsLeft = 0,
+                        reconnectGraceReason = null
+                    )
+                }
+            }
             "JOIN" -> if (isHostSide) {
                 val guestName = unescape(parts.getOrNull(1).orEmpty()).ifBlank { t("Соперник", "Rival") }
                 val st = _state.value
@@ -1450,6 +2076,7 @@ class LocalDuelManager(context: Context) {
             }
 
             "BYE" -> {
+                cancelGraceTimers(clearBanner = true)
                 val cur = _state.value
                 if (cur.phase == DuelPhase.PLAYING) {
                     _state.update {
@@ -1567,6 +2194,8 @@ class LocalDuelManager(context: Context) {
 
     @SuppressLint("MissingPermission")
     fun leaveSession() {
+        isIntentionalLeave = true
+        cancelGraceTimers(clearBanner = false)
         runCatching {
             val w = writer
             if (w != null) {
@@ -1583,7 +2212,9 @@ class LocalDuelManager(context: Context) {
         stopDiscoveryOnly()
         stopBleAdvertisingOnly()
         udpBeaconJob?.cancel(); udpBeaconJob = null
+        udpResponderJob?.cancel(); udpResponderJob = null
         acceptJob?.cancel(); acceptJob = null
+        releaseMulticastLock()
         connectJob?.cancel(); connectJob = null
         readerJob?.cancel(); readerJob = null
         bleWatchdogJob?.cancel(); bleWatchdogJob = null
@@ -1635,40 +2266,105 @@ class LocalDuelManager(context: Context) {
         nsdDiscListener = null
     }
 
+    private fun isWifiOrLanInterface(name: String): Boolean {
+        val n = name.lowercase()
+        return n.startsWith("wlan") || n.startsWith("swlan") || n.startsWith("ap") ||
+            n.startsWith("softap") || n.startsWith("wifi") || n.startsWith("eth")
+    }
+
+    private fun isIgnoredInterface(name: String): Boolean {
+        val n = name.lowercase()
+        return n.startsWith("rmnet") || n.startsWith("ccmni") || n.startsWith("tun") ||
+            n.startsWith("tap") || n.startsWith("ppp") || n.startsWith("dummy") ||
+            n.startsWith("p2p") || n.startsWith("lo")
+    }
+
+    private fun isPrivateLanIpv4(ip: String): Boolean =
+        ip.startsWith("192.168.") || ip.startsWith("10.") ||
+            Regex("^172\\.(1[6-9]|2\\d|3[0-1])\\.").containsMatchIn(ip)
+
+    private fun getAllLocalIpv4s(): Set<String> {
+        val res = HashSet<String>()
+        runCatching {
+            val ifaces = NetworkInterface.getNetworkInterfaces() ?: return@runCatching
+            while (ifaces.hasMoreElements()) {
+                val nif = ifaces.nextElement()
+                if (!nif.isUp) continue
+                val addrs = nif.inetAddresses
+                while (addrs.hasMoreElements()) {
+                    val a = addrs.nextElement()
+                    if (a is Inet4Address) {
+                        a.hostAddress?.let { res.add(it) }
+                    }
+                }
+            }
+        }
+        return res
+    }
+
     private fun getLocalWifiIp(): String {
         return runCatching {
             val ifaces = NetworkInterface.getNetworkInterfaces() ?: return ""
-            var fallback = ""
+            var bestWifi = ""
+            var bestPrivate = ""
             while (ifaces.hasMoreElements()) {
                 val nif = ifaces.nextElement()
-                if (!nif.isUp || nif.isLoopback) continue
+                if (!nif.isUp || nif.isLoopback || isIgnoredInterface(nif.name)) continue
                 val addrs = nif.inetAddresses
                 while (addrs.hasMoreElements()) {
                     val addr = addrs.nextElement()
                     if (addr is Inet4Address && !addr.isLoopbackAddress) {
                         val ip = addr.hostAddress ?: continue
-                        if (nif.name.startsWith("wlan") || nif.name.startsWith("ap")) return ip
-                        if (fallback.isEmpty()) fallback = ip
+                        if (ip == "0.0.0.0") continue
+                        if (isWifiOrLanInterface(nif.name)) {
+                            if (isPrivateLanIpv4(ip)) return ip
+                            if (bestWifi.isEmpty()) bestWifi = ip
+                        } else if (isPrivateLanIpv4(ip) && bestPrivate.isEmpty()) {
+                            bestPrivate = ip
+                        }
                     }
                 }
             }
-            fallback
+            if (bestWifi.isNotEmpty()) return bestWifi
+            if (bestPrivate.isNotEmpty()) return bestPrivate
+            @Suppress("DEPRECATION")
+            val wm = appContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+            @Suppress("DEPRECATION")
+            val rawIp = wm?.connectionInfo?.ipAddress ?: 0
+            if (rawIp != 0) {
+                val b0 = rawIp and 0xFF
+                val b1 = (rawIp shr 8) and 0xFF
+                val b2 = (rawIp shr 16) and 0xFF
+                val b3 = (rawIp shr 24) and 0xFF
+                "$b0.$b1.$b2.$b3"
+            } else ""
         }.getOrDefault("")
     }
 
-    private fun getSubnetBroadcastAddress(): InetAddress? {
-        return runCatching {
-            val ifaces = NetworkInterface.getNetworkInterfaces() ?: return null
-            while (ifaces.hasMoreElements()) {
+    private fun getAllBroadcastAddresses(): List<InetAddress> {
+        val result = LinkedHashSet<InetAddress>()
+        runCatching {
+            val ifaces = NetworkInterface.getNetworkInterfaces()
+            while (ifaces != null && ifaces.hasMoreElements()) {
                 val nif = ifaces.nextElement()
-                if (!nif.isUp || nif.isLoopback) continue
+                if (!nif.isUp || nif.isLoopback || isIgnoredInterface(nif.name)) continue
                 for (ia in nif.interfaceAddresses) {
                     val b = ia.broadcast
-                    if (b is Inet4Address) return b
+                    if (b is Inet4Address && !b.isLoopbackAddress) {
+                        if (isWifiOrLanInterface(nif.name)) {
+                            result.add(b)
+                        }
+                    }
                 }
             }
-            null
-        }.getOrNull()
+        }
+        val localIp = getLocalWifiIp()
+        if (localIp.count { it == '.' } == 3) {
+            val sub = localIp.substringBeforeLast('.') + ".255"
+            runCatching { result.add(InetAddress.getByName(sub)) }
+        }
+        runCatching { result.add(InetAddress.getByName("255.255.255.255")) }
+        return result.toList()
     }
 
     private fun sanitize(raw: String): String =

@@ -45,6 +45,7 @@ data class StudioModeCardSpec(
     val statusText: String,
     val icon: ChillIconType,
     val isChallenge: Boolean = false,
+    val isNetwork: Boolean = false,
     val onClick: () -> Unit
 )
 
@@ -64,17 +65,26 @@ fun StudioModeMenuScreen(
     val palette = LocalAppPalette.current
     var showSettings by rememberSaveable { mutableStateOf(false) }
     var showAbout by rememberSaveable { mutableStateOf(false) }
+    val isPremium = LocalPremium.current
     val duelSpec = onOpenDuel?.let { openDuel ->
         StudioModeCardSpec(
-            title = tr("Дуэль 1 на 1", "2P Duel"),
-            badge = "WI-FI / BT",
-            subtitle = tr(
-                "Игра на двоих с общим полем по Wi-Fi или Bluetooth.",
-                "Play head-to-head on the same seed via Wi-Fi or Bluetooth."
-            ),
+            title = tr("Сетевая игра", "Multiplayer"),
+            badge = if (isPremium) tr("WI-FI • ОНЛАЙН", "WI-FI • ONLINE") else "WI-FI / BT",
+            subtitle = if (isPremium) {
+                tr(
+                    "Игра вдвоём по Wi-Fi, Bluetooth или Онлайн через интернет.",
+                    "Play head-to-head via Wi-Fi, Bluetooth, or Online."
+                )
+            } else {
+                tr(
+                    "Игра на двоих по Wi-Fi или Bluetooth (Онлайн доступен в Premium).",
+                    "Play head-to-head over Wi-Fi or Bluetooth (Online in Premium)."
+                )
+            },
             statusText = tr("Создать или найти комнату", "Create or join a room"),
-            icon = ChillIconType.DUEL_VS,
-            isChallenge = true,
+            icon = if (isPremium) ChillIconType.NETWORK_PLAY else ChillIconType.DUEL_VS,
+            isChallenge = false,
+            isNetwork = true,
             onClick = openDuel
         )
     }
@@ -132,7 +142,7 @@ fun StudioModeMenuScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        SharedHudPill {
+                        SharedHudPill(onClick = LocalOpenStarPanel.current) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 ChillVectorIcon(type = ChillIconType.STAR, size = 16.dp)
                                 Spacer(modifier = Modifier.width(5.dp))
@@ -221,10 +231,11 @@ fun StudioModeMenuScreen(
                                     .verticalScroll(rememberScrollState()),
                                 verticalArrangement = Arrangement.spacedBy(if (ultraCompactH) 8.dp else 11.dp)
                             ) {
-                                StudioModeCard(spec = classicMode, compact = ultraCompactH)
-                                StudioModeCard(spec = challengeMode, compact = ultraCompactH)
+                                val lsCompact = ultraCompactH || hDp < 580f
+                                StudioModeCard(spec = classicMode, compact = lsCompact)
+                                StudioModeCard(spec = challengeMode, compact = lsCompact)
                                 if (duelSpec != null) {
-                                    StudioModeCard(spec = duelSpec, compact = true)
+                                    StudioModeCard(spec = duelSpec, compact = lsCompact || compactH)
                                 }
                             }
                         }
@@ -347,9 +358,26 @@ private fun StudioModeCard(
     compact: Boolean
 ) {
     val palette = LocalAppPalette.current
-    val accent = if (spec.isChallenge) palette.accentBlue else palette.accentSage
-    val accentSoft = if (spec.isChallenge) palette.accentBlueSoft else palette.accentSageSoft
-    val lipCol = if (spec.isChallenge) darkenForLip(palette.accentBlue, 0.25f) else palette.accentSageLip
+    val accent = when {
+        spec.isNetwork -> palette.accentRose
+        spec.isChallenge -> palette.accentBlue
+        else -> palette.accentSage
+    }
+    val accentSoft = when {
+        spec.isNetwork -> palette.accentRose.copy(alpha = if (palette.isDarkSurface) 0.24f else 0.16f)
+        spec.isChallenge -> palette.accentBlueSoft
+        else -> palette.accentSageSoft
+    }
+    val lipCol = when {
+        spec.isNetwork -> palette.accentRoseLip
+        spec.isChallenge -> darkenForLip(palette.accentBlue, 0.25f)
+        else -> palette.accentSageLip
+    }
+    val badgeInk = when {
+        spec.isNetwork -> palette.onRose
+        palette.isHighContrast -> Color.Black
+        else -> Color.White
+    }
     val badgeShape = palette.shape(9.dp)
     val iconShape = palette.shape(16.dp)
 
@@ -358,7 +386,7 @@ private fun StudioModeCard(
         faceTop = palette.surfaceTop,
         faceBottom = palette.surface,
         lipColor = if (palette.isHighContrast) accent else palette.surfaceLip,
-        borderColor = if (spec.isChallenge) accent else palette.border,
+        borderColor = if (spec.isChallenge || spec.isNetwork) accent else palette.border,
         cornerDp = 22.dp,
         depthDp = 6.dp,
         contentPadding = PaddingValues(
@@ -403,10 +431,11 @@ private fun StudioModeCard(
                     Text(
                         text = spec.title,
                         color = palette.textPrimary,
-                        fontSize = if (compact) 17.sp else 19.sp,
+                        fontSize = if (compact) 16.sp else 19.sp,
                         fontWeight = FontWeight.ExtraBold,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
                     )
                     Box(
                         modifier = Modifier
@@ -417,7 +446,7 @@ private fun StudioModeCard(
                     ) {
                         Text(
                             text = spec.badge,
-                            color = if (palette.isHighContrast) Color.Black else Color.White,
+                            color = badgeInk,
                             fontSize = 10.sp,
                             fontWeight = FontWeight.ExtraBold,
                             maxLines = 1

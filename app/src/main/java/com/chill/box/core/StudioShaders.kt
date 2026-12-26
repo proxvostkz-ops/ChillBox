@@ -64,6 +64,8 @@ private const val AGSL_COMBO_BLOOM = """
  * Zero per-frame allocations: RenderEffect is built once per viewport size.
  */
 fun Modifier.studioRetroCrtShader(enabled: Boolean): Modifier = composed {
+    val p = LocalAppPalette.current
+    if (p.powerProfile == PowerProfile.ECO) return@composed this
     if (!enabled || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return@composed this
     var boxSize by remember { mutableStateOf(IntSize.Zero) }
     val shader = remember { runCatching { RuntimeShader(AGSL_RETRO_CRT) }.getOrNull() }
@@ -87,60 +89,60 @@ fun Modifier.studioRetroCrtShader(enabled: Boolean): Modifier = composed {
         }
 }
 
-/**
- * Active-only AGSL liquid refraction ripple shader during Water Sort pouring (Android 13+).
- * Zero idle overhead: becomes a complete no-op when strengthPx <= 0.05f.
- */
+// Sample the animation clock inside the layer, not during composition.
+// Time buckets bound native effect creation on 90/120/144 Hz displays.
 fun Modifier.studioWaterRippleShader(
-    enabled: Boolean,
-    timeSec: Float,
-    strengthPx: Float
+    enabled:Boolean, start:Long, duration:Long, clock:()->Long
 ): Modifier = composed {
-    if (!enabled || strengthPx <= 0.05f || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return@composed this
-    var boxSize by remember { mutableStateOf(IntSize.Zero) }
-    val shader = remember { runCatching { RuntimeShader(AGSL_WATER_RIPPLE) }.getOrNull() }
-    if (shader == null) return@composed this
-
-    this
-        .onSizeChanged { if (it != boxSize) boxSize = it }
-        .graphicsLayer {
-            renderEffect = if (boxSize.width > 0 && boxSize.height > 0) {
-                runCatching {
-                    shader.setFloatUniform("resolution", boxSize.width.toFloat(), boxSize.height.toFloat())
-                    shader.setFloatUniform("time", timeSec)
-                    shader.setFloatUniform("strength", strengthPx.coerceIn(0f, 3.5f))
-                    RenderEffect.createRuntimeShaderEffect(shader, "content").asComposeRenderEffect()
-                }.getOrNull()
-            } else {
-                null
-            }
+    val p = LocalAppPalette.current
+    if (p.powerProfile == PowerProfile.ECO) return@composed this
+    if (!enabled || start<=0 || duration<=0 || Build.VERSION.SDK_INT < 33) return@composed this
+    val shader=remember { runCatching { RuntimeShader(AGSL_WATER_RIPPLE) }.getOrNull() }
+        ?: return@composed this
+    val step=remember(start,duration) {
+        androidx.compose.runtime.derivedStateOf {
+            val dt=clock()-start
+            if(dt<=0 || dt>=duration) -1L else dt/16_666_667L
         }
+    }
+    this.graphicsLayer {
+        val bucket=step.value
+        renderEffect=if(bucket<0 || size.minDimension<=0) null else runCatching {
+            val t=bucket*16_666_667L
+            val strength=kotlin.math.sin(t.toDouble()/duration*kotlin.math.PI).toFloat()*1.85f
+            if(strength<=.05f) null else {
+                shader.setFloatUniform("resolution",size.width,size.height)
+                shader.setFloatUniform("time",t/1_000_000_000f)
+                shader.setFloatUniform("strength",strength)
+                RenderEffect.createRuntimeShaderEffect(shader,"content").asComposeRenderEffect()
+            }
+        }.getOrNull()
+    }
 }
 
-/**
- * Active-only AGSL radial bloom pulse during combo bursts (Android 13+).
- * Zero idle overhead: becomes a complete no-op when intensity <= 0.02f.
- */
-fun Modifier.studioComboBloomShader(
-    enabled: Boolean,
-    intensity: Float
-): Modifier = composed {
-    if (!enabled || intensity <= 0.02f || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return@composed this
-    var boxSize by remember { mutableStateOf(IntSize.Zero) }
-    val shader = remember { runCatching { RuntimeShader(AGSL_COMBO_BLOOM) }.getOrNull() }
-    if (shader == null) return@composed this
-
-    this
-        .onSizeChanged { if (it != boxSize) boxSize = it }
-        .graphicsLayer {
-            renderEffect = if (boxSize.width > 0 && boxSize.height > 0) {
-                runCatching {
-                    shader.setFloatUniform("resolution", boxSize.width.toFloat(), boxSize.height.toFloat())
-                    shader.setFloatUniform("intensity", intensity.coerceIn(0f, 1f))
-                    RenderEffect.createRuntimeShaderEffect(shader, "content").asComposeRenderEffect()
-                }.getOrNull()
-            } else {
-                null
-            }
+// Cache a small fixed set of pulse strengths per board and viewport.
+// A completed pulse has no render effect and incurs no offscreen pass.
+fun Modifier.studioComboBloomShader(enabled:Boolean,start:Long,clock:()->Long):Modifier = composed {
+    val p = LocalAppPalette.current
+    if (p.powerProfile == PowerProfile.ECO) return@composed this
+    if(!enabled || start<=0 || Build.VERSION.SDK_INT < 33) return@composed this
+    val shader=remember { runCatching { RuntimeShader(AGSL_COMBO_BLOOM) }.getOrNull() }
+        ?: return@composed this
+    val step=remember(start){
+        androidx.compose.runtime.derivedStateOf {
+            val p=((clock()-start)/420_000_000f).coerceIn(0f,1f)
+            ((1-p)*(1-p)*24+.5f).toInt()
         }
+    }
+    var viewport by remember { mutableStateOf(IntSize.Zero) }
+    val layers=remember(viewport){arrayOfNulls<androidx.compose.ui.graphics.RenderEffect>(25)}
+    this.onSizeChanged { if(it!=viewport)viewport=it }.graphicsLayer {
+        val index=step.value
+        renderEffect=if(index==0 || viewport.width<=0 || viewport.height<=0)null
+        else layers[index] ?: runCatching {
+            shader.setFloatUniform("resolution",viewport.width.toFloat(),viewport.height.toFloat())
+            shader.setFloatUniform("intensity",index/24f)
+            RenderEffect.createRuntimeShaderEffect(shader,"content").asComposeRenderEffect().also { layers[index]=it }
+        }.getOrNull()
+    }
 }

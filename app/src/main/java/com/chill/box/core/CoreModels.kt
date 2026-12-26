@@ -118,13 +118,14 @@ data class HubSettingsState(
     val areEffectsEnabled: Boolean = true,
     val theme: GameTheme = GameTheme.PASTEL,
     val language: AppLanguage = AppLanguage.RU,
+    val isGoogleRegistered: Boolean = false,
     val playerName: String = "",
     val isMascotWidgetVisible: Boolean = true,
     val mascotWidgetX: Float = 0.96f,
     val mascotWidgetY: Float = 0.90f
 ) {
     val effectivePlayerName: String
-        get() = playerName.trim().ifEmpty { t("Игрок", "Player") }
+        get() = if (isGoogleRegistered) playerName.trim().ifEmpty { t("Игрок", "Player") } else t("Игрок", "Player")
 }
 
 data class HubProgressSummary(

@@ -1,5 +1,7 @@
 package com.chill.box
 
+import com.chill.box.core.StarEconomy
+
 import android.content.pm.ActivityInfo
 import android.graphics.Color
 import android.hardware.display.DisplayManager
@@ -23,6 +25,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
+import com.chill.box.core.PremiumDialogs
+import com.chill.box.core.LocalPremium
+import com.chill.box.core.LocalCloud
+import com.chill.box.core.LocalOpenPremium
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
@@ -60,9 +66,15 @@ import com.chill.box.games.lines98.Lines98GameHost
 import com.chill.box.games.match3.Match3GameHost
 import com.chill.box.games.watersort.WaterSortHost
 import com.chill.box.hub.HubHomeScreen
+import com.chill.box.hub.ProgressDashboard
+import com.chill.box.hub.readDashboardProgress
 import com.chill.box.hub.HubSplashOverlay
 import android.view.MotionEvent
 import com.chill.box.core.LocalMotionSignal
+import com.chill.box.core.LocalOpenStarPanel
+import com.chill.box.core.LocalStarPanelVisible
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.chill.box.core.PowerMonitor
 import kotlin.math.roundToInt
 
@@ -114,6 +126,16 @@ class MainActivity : ComponentActivity() {
                 val isDailyBonusReady by hubVm.dailyBonusAvailable.collectAsState()
                 var activeGameName by rememberSaveable { mutableStateOf<String?>(null) }
                 var showExitDialog by rememberSaveable { mutableStateOf(false) }
+                var showProgress by rememberSaveable { mutableStateOf(false) }
+                var showGiftFromStars by rememberSaveable { mutableStateOf(false) }
+                val premium = hubVm.townStore.access.unlocked
+                var premiumOpen by rememberSaveable { mutableStateOf(false) }
+                var premiumDirectCheckout by rememberSaveable { mutableStateOf(false) }
+                var cloudOpen by rememberSaveable { mutableStateOf(false) }
+                val uiFlagsPrefs = remember { getSharedPreferences("premium_ui", MODE_PRIVATE) }
+                var highlightChillTown by rememberSaveable {
+                    mutableStateOf(premium && !uiFlagsPrefs.getBoolean("chilltown_seen_after_premium", false))
+                }
                 var showDuelLobby by rememberSaveable { mutableStateOf(false) }
                 var duelLobbyGameName by rememberSaveable { mutableStateOf<String?>(null) }
                 val duelState by hubVm.duelState.collectAsState()
@@ -126,7 +148,7 @@ class MainActivity : ComponentActivity() {
                     } else if (duelState.phase == DuelPhase.FINISHED && duelState.result == DuelResult.WON) {
                         if (awardedDuelSeed != duelState.seed && duelState.seed != 0L) {
                             awardedDuelSeed = duelState.seed
-                            hubVm.addStars(80)
+                            hubVm.addStars(StarEconomy.DUEL_WIN)
                             hubVm.playVictoryChime()
                         }
                     }
@@ -198,6 +220,14 @@ class MainActivity : ComponentActivity() {
                 }
 
                 CompositionLocalProvider(
+                    LocalPremium provides premium,
+                    LocalOpenStarPanel provides {
+                        if (hubVm.refreshDailyBonusAvailability()) showGiftFromStars = true
+                        else showProgress = true
+                    },
+                    LocalStarPanelVisible provides (showProgress || showGiftFromStars),
+                    LocalCloud provides { cloudOpen = true },
+                    LocalOpenPremium provides { premiumDirectCheckout = false; premiumOpen = true },
                     LocalAppPalette provides palette,
                     LocalMotionSignal provides remember { performance::motion },
                     LocalAppLanguage provides settings.language,
@@ -227,8 +257,14 @@ class MainActivity : ComponentActivity() {
                                 maxSupportedRefreshHz = maxRefreshHz,
                                 onSelectGame = { game -> activeGameName = game.name },
                                 onOpenDuelLobby = { openDuelForGame(null) },
+                                onOpenPremium = { premiumDirectCheckout = false; premiumOpen = true },
+                                highlightChillTown = highlightChillTown,
+                                onChillTownOpened = {
+                                    highlightChillTown = false
+                                    uiFlagsPrefs.edit().putBoolean("chilltown_seen_after_premium", true).apply()
+                                },
                                 onOpenAppTour = {
-                                    firstLaunchNeedsMode = true
+                                    firstLaunchNeedsMode = false
                                     firstLaunchAllowDismiss = true
                                     showFirstLaunchFlow = true
                                 }
@@ -308,6 +344,12 @@ class MainActivity : ComponentActivity() {
                                 requireModeSelection = firstLaunchNeedsMode,
                                 allowDismiss = firstLaunchAllowDismiss,
                                 onDismiss = { showFirstLaunchFlow = false },
+                                onOpenPremium = {
+                                    hubVm.markOnboardingCompleted()
+                                    showFirstLaunchFlow = false
+                                    premiumDirectCheckout = true
+                                    premiumOpen = true
+                                },
                                 onCompleted = {
                                     hubVm.markOnboardingCompleted()
                                     showFirstLaunchFlow = false
@@ -333,29 +375,31 @@ class MainActivity : ComponentActivity() {
                             ChangelogDialog(onDismiss = { showChangelogFromUpdate = false })
                         }
 
-                        if (!showSplash && !showFirstLaunchFlow && !showWhatsNew && !showChangelogFromUpdate &&
-                            activeGame == null && isDailyBonusReady && !autoDailyBonusDismissed
-                        ) {
-                            DailyBonusDialog(
-                                streakDay = hubVm.currentDailyStreakDay(),
-                                rewardStars = hubVm.dailyBonusRewardStars(),
-                                bonusAvailable = true,
-                                onClaim = {
-                                    hubVm.claimDailyBonus()
-                                    autoDailyBonusDismissed = true
-                                },
-                                onDismiss = { autoDailyBonusDismissed = true }
-                            )
-                        }
-
                         if (showDuelLobby) {
                             val initGame = duelLobbyGameName?.let { runCatching { HubGame.valueOf(it) }.getOrNull() }
                             DuelLobbyOverlay(
                                 hubVm = hubVm,
                                 initialGame = initGame,
+                                onOpenPremium = { premiumOpen = true },
                                 onClose = { showDuelLobby = false }
                             )
                         }
+                        PremiumDialogs(
+                            hub = hubVm,
+                            open = premiumOpen,
+                            startOnCheckout = premiumDirectCheckout,
+                            cloud = cloudOpen,
+                            ready = !showSplash && !showFirstLaunchFlow && !showWhatsNew && activeGame == null,
+                            close = {
+                                premiumOpen = false
+                                premiumDirectCheckout = false
+                            },
+                            showCloud = { cloudOpen = it },
+                            onPremiumJustUnlocked = {
+                                highlightChillTown = true
+                                uiFlagsPrefs.edit().putBoolean("chilltown_seen_after_premium", false).apply()
+                            }
+                        )
 
                         if (duelState.phase == DuelPhase.FINISHED) {
                             DuelResultDialog(
@@ -368,6 +412,38 @@ class MainActivity : ComponentActivity() {
                                     hubVm.refreshSummary()
                                 }
                             )
+                        }
+
+                        val showAutomaticGift = !showSplash && !showFirstLaunchFlow && !showWhatsNew &&
+                            !showChangelogFromUpdate && activeGame == null && isDailyBonusReady &&
+                            !autoDailyBonusDismissed && !showProgress
+                        if (showGiftFromStars || showAutomaticGift) {
+                            DailyBonusDialog(
+                                streakDay = hubVm.currentDailyStreakDay(),
+                                rewardStars = hubVm.dailyBonusRewardStars(),
+                                bonusAvailable = isDailyBonusReady,
+                                onClaim = {
+                                    hubVm.claimDailyBonus()
+                                    if (showGiftFromStars) showProgress = true
+                                    showGiftFromStars = false
+                                    autoDailyBonusDismissed = true
+                                },
+                                onDismiss = {
+                                    showGiftFromStars = false
+                                    autoDailyBonusDismissed = true
+                                }
+                            )
+                        }
+
+                        if (showProgress) {
+                            val progress = remember { readDashboardProgress(applicationContext) }
+                            val close = { showProgress = false }
+                            Dialog(
+                                onDismissRequest = close,
+                                properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
+                            ) {
+                                ProgressDashboard(progress, onBack = close)
+                            }
                         }
 
                         if (showSplash) {

@@ -1,5 +1,6 @@
 package com.chill.box.games.hexa
 
+import com.chill.box.core.CampaignDialogEvent
 import com.chill.box.core.TileColor
 import com.chill.box.core.t
 
@@ -47,22 +48,6 @@ enum class HexGameMode { CLASSIC, INFINITY }
 
 enum class HexSubScreen { MENU, GAME }
 
-data class ClassicRecord(
-    val id: Long,
-    val playerName: String,
-    val score: Int,
-    val levelReached: Int,
-    val timestamp: Long
-)
-
-data class PendingRecordPrompt(
-    val score: Int,
-    val levelReached: Int,
-    val rank: Int,
-    val restartAfterSave: Boolean,
-    val restartFromLevel1: Boolean
-)
-
 data class FlyingTile(
     val id: Long,
     val color: TileColor,
@@ -107,7 +92,8 @@ data class LevelConfig(
     val maxColorsPerStack: Int,
     val monochromeChance: Float,
     val maxTilesPerGroup: Int,
-    val starterStacksCount: Int
+    val starterStacksCount: Int,
+    val starterMixedChance: Float = 0.85f
 )
 
 data class HexUiState(
@@ -138,12 +124,22 @@ data class HexUiState(
     val isLevelCompleted: Boolean = false,
     val isGameOver: Boolean = false,
     val rewardBannerText: String? = null,
-    val classicRecords: List<ClassicRecord> = emptyList(),
-    val lastPlayerName: String = "",
-    val pendingRecordPrompt: PendingRecordPrompt? = null,
-    val highlightedRecordId: Long? = null,
-    val showLeaderboardAfterSave: Boolean = false,
     val menuClassicLevel: Int = 1,
     val menuClassicTotalScore: Int = 0,
-    val menuInfinityCurrentScore: Int = 0
+    val menuInfinityCurrentScore: Int = 0,
+    val campaignDialog: CampaignDialogEvent? = null,
+    val nextCampaignLevel: Int? = null,
+    val pendingCampaignEvent: CampaignDialogEvent? = null,
+    val inSkippedCleanup: Boolean = false
 )
+
+/** Applies an easier unlock schedule to an in-progress board without moving or clearing stacks. */
+internal fun applyCampaignUnlocks(
+    board: Map<HexCoord, HexCell>,
+    schedule: Map<HexCoord, Int>,
+    score: Int
+): Map<HexCoord, HexCell> = board.mapValues { (coord, cell) ->
+    val newThreshold = minOf(cell.unlockThreshold, schedule[coord] ?: cell.unlockThreshold)
+    val unlockThreshold = if (score >= newThreshold) 0 else newThreshold
+    if (unlockThreshold == cell.unlockThreshold) cell else cell.copy(unlockThreshold = unlockThreshold)
+}

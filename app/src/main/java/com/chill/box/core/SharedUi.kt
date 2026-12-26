@@ -3,11 +3,13 @@ package com.chill.box.core
 import android.graphics.Paint
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.animateIntAsState
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -20,6 +22,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -37,8 +40,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.zIndex
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.activity.compose.BackHandler
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
@@ -66,6 +73,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.chill.box.R
 import kotlin.math.PI
@@ -82,71 +90,22 @@ val DEADLOCK_MESSAGE: String get() = deadlockMessage()
 @Composable
 fun TactileBackground(
     modifier: Modifier = Modifier,
+    winterSplash: Boolean = false,
     content: @Composable BoxScope.() -> Unit
 ) {
     val palette = LocalAppPalette.current
+    val holiday = SeasonalCalendar.activeHoliday()
     Box(
         modifier = modifier
             .fillMaxSize()
             .studioRetroCrtShader(enabled = palette.isRetro && palette.useShaders)
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(palette.bgTop, palette.bgMid, palette.bgBottom)
-                )
-            )
+            .drawBehind {
+                drawBakedWallpaper(palette)
+            }
     ) {
-        if (!palette.isHighContrast && !palette.isPixelFamily) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .drawWithCache {
-                        val w = size.width
-                        val h = size.height
-                        val maxDim = size.maxDimension.coerceAtLeast(1f)
-                        val c = Offset(w * 0.5f, h * 0.22f)
-                        val r = (maxDim * 0.62f).coerceAtLeast(1f)
-                        val glowBrush = Brush.radialGradient(
-                            colors = listOf(palette.bgGlow, Color.Transparent),
-                            center = c,
-                            radius = r
-                        )
-                        val blueGlow = Brush.radialGradient(
-                            colors = listOf(
-                                palette.accentBlue.copy(alpha = if (palette.isDarkSurface) 0.20f else 0.13f),
-                                Color.Transparent
-                            ),
-                            center = Offset(w * 0.08f, h * 0.20f),
-                            radius = maxDim * 0.58f
-                        )
-                        val roseGlow = Brush.radialGradient(
-                            colors = listOf(
-                                palette.accentRose.copy(alpha = if (palette.isDarkSurface) 0.15f else 0.10f),
-                                Color.Transparent
-                            ),
-                            center = Offset(w * 0.94f, h * 0.72f),
-                            radius = maxDim * 0.48f
-                        )
-                        val sageGlow = Brush.radialGradient(
-                            colors = listOf(
-                                palette.accentSage.copy(alpha = if (palette.isDarkSurface) 0.10f else 0.12f),
-                                Color.Transparent
-                            ),
-                            center = Offset(w * 0.50f, h * 1.02f),
-                            radius = maxDim * 0.52f
-                        )
-                        onDrawBehind {
-                            drawCircle(brush = glowBrush, center = c, radius = r)
-                            if (palette.areEffectsEnabled) {
-                                drawRect(brush = blueGlow)
-                                drawRect(brush = roseGlow)
-                                drawRect(brush = sageGlow)
-                            }
-                        }
-                    }
-            )
-        }
-        CuteAmbientEffectsOverlay(palette = palette)
+        if (holiday == HolidayTheme.NEW_YEAR) WinterDecoration(palette, winterSplash)
         content()
+        SeasonalOverlayLayer(holiday, palette)
     }
 }
 
@@ -917,6 +876,7 @@ private fun buildMiniHexPath(center: Offset, radius: Float, isoY: Float): Path {
 fun SharedHudPill(
     modifier: Modifier = Modifier,
     fillWidth: Boolean = false,
+    compact: Boolean = false,
     onClick: (() -> Unit)? = null,
     content: @Composable () -> Unit
 ) {
@@ -924,14 +884,17 @@ fun SharedHudPill(
     Volumetric3DSurface(
         modifier = modifier
             .let { if (fillWidth) it.fillMaxWidth() else it }
-            .heightIn(min = 47.dp),
+            .heightIn(min = if (compact) 40.dp else 46.dp),
         faceTop = palette.surfaceTop,
         faceBottom = palette.surface,
         lipColor = palette.surfaceLip,
         borderColor = palette.border,
-        cornerDp = 22.dp,
-        depthDp = 5.dp,
-        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+        cornerDp = if (compact) 16.dp else 22.dp,
+        depthDp = if (compact) 4.dp else 5.dp,
+        contentPadding = PaddingValues(
+            horizontal = if (compact) 8.dp else 14.dp,
+            vertical = if (compact) 5.dp else 8.dp
+        ),
         onClick = onClick
     ) {
         content()
@@ -1087,7 +1050,7 @@ fun SharedIconButton(
     val alpha = if (enabled) 1f else 0.45f
     val (iconType, _) = remember(label) { splitIconAndLabel(label) }
     Volumetric3DSurface(
-        modifier = Modifier.size(buttonSize),
+        modifier = Modifier.requiredSize(buttonSize),
         faceTop = palette.surfaceTop,
         faceBottom = palette.surface,
         lipColor = palette.surfaceLip,
@@ -1129,7 +1092,7 @@ fun SharedActionRow(
         borderColor = palette.border,
         cornerDp = 16.dp,
         depthDp = 4.5.dp,
-        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
         onClick = onClick
     ) {
         Row(
@@ -1227,8 +1190,9 @@ fun SharedSettingsDialog(
     val cfg = LocalConfiguration.current
     val isWide = cfg.screenWidthDp >= 580 && (cfg.screenWidthDp > cfg.screenHeightDp || cfg.screenWidthDp >= 680)
     val isShortScreen = cfg.screenHeightDp < 520
-    var showChangelog by remember { mutableStateOf(false) }
-    var showPlayerNameDialog by remember { mutableStateOf(false) }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var showChangelog by rememberSaveable { mutableStateOf(false) }
+    val settingsScroll = rememberScrollState()
 
     val styleAndThemeBlock: @Composable () -> Unit = {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1322,28 +1286,30 @@ fun SharedSettingsDialog(
 
     val togglesAndActionsBlock: @Composable () -> Unit = {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            if (onPlayerNameChange != null || onLanguageChange != null) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    if (onPlayerNameChange != null) {
-                        CompactActionPill(
-                            label = "👤 ${settings.effectivePlayerName}",
-                            modifier = Modifier.weight(1.25f),
-                            onClick = { showPlayerNameDialog = true }
-                        )
+            val isPremium = LocalPremium.current
+            val openCloud = LocalCloud.current
+            val openPremium = LocalOpenPremium.current
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                CompactActionPill(
+                    label = tr("☁️ Облако Google", "☁️ Google Cloud"),
+                    modifier = Modifier.weight(1.35f),
+                    onClick = {
+                        onDismiss()
+                        if (isPremium) openCloud() else openPremium()
                     }
-                    if (onLanguageChange != null) {
-                        CompactActionPill(
-                            label = if (settings.language == AppLanguage.RU) "🌐 RU → EN" else "🌐 EN → RU",
-                            modifier = Modifier.weight(1f),
-                            onClick = {
-                                val next = if (settings.language == AppLanguage.RU) AppLanguage.EN else AppLanguage.RU
-                                onLanguageChange(next)
-                            }
-                        )
-                    }
+                )
+                if (onLanguageChange != null) {
+                    CompactActionPill(
+                        label = if (settings.language == AppLanguage.RU) "🌐 RU → EN" else "🌐 EN → RU",
+                        modifier = Modifier.weight(0.95f),
+                        onClick = {
+                            val next = if (settings.language == AppLanguage.RU) AppLanguage.EN else AppLanguage.RU
+                            onLanguageChange(next)
+                        }
+                    )
                 }
             }
 
@@ -1465,9 +1431,9 @@ fun SharedSettingsDialog(
             }
 
             // Cleanly paired quick actions (Rules / Records / Tour / Changelog / About) — never leaves cramped rows
+            AuthorSupportButton { context.startActivity(AuthorSupportActivity.intent(context, settings)) }
             val actionPills = buildList<Pair<String, () -> Unit>> {
                 if (onOpenTutorial != null) add(tr("❓ Правила", "❓ Rules") to onOpenTutorial)
-                if (extraActionTitle != null && onExtraAction != null) add(tr("🏆 Рекорды", "🏆 Scores") to onExtraAction)
                 if (onOpenAppTour != null) add(tr("✨ Тур", "✨ Tour") to onOpenAppTour)
                 add(tr("✨ История", "✨ Log") to { showChangelog = true })
                 add(tr("ℹ️ О проекте", "ℹ️ About") to onOpenAbout)
@@ -1489,91 +1455,145 @@ fun SharedSettingsDialog(
         }
     }
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
-        modifier = TabletDialogModifier(widePrefer = true),
-        containerColor = palette.surface,
-        titleContentColor = palette.textPrimary,
-        textContentColor = palette.textPrimary,
-        shape = palette.shape(28.dp),
-        title = {
+    val contentMaxW = if (isWide) 920.dp else 540.dp
+    val cardShape = palette.shape(24.dp)
+    val screenBlocker = remember { MutableInteractionSource() }
+
+    BackHandler(enabled = true) {
+        when {
+            showChangelog -> showChangelog = false
+            else -> onDismiss()
+        }
+    }
+
+    TactileBackground(
+        modifier = Modifier
+            .fillMaxSize()
+            .zIndex(60f)
+            .clickable(
+                interactionSource = screenBlocker,
+                indication = null,
+                onClick = {}
+            )
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .safeDrawingPadding()
+                .padding(
+                    horizontal = if (isWide) 24.dp else 14.dp,
+                    vertical = if (isShortScreen) 6.dp else 10.dp
+                ),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            // Top App Bar
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .widthIn(max = contentMaxW)
+                    .fillMaxWidth()
+                    .padding(bottom = if (isShortScreen) 6.dp else 10.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(tr("Настройки", "Settings"), fontSize = if (isShortScreen) 19.sp else 21.sp, fontWeight = FontWeight.ExtraBold)
-                Text(
-                    text = settings.visualStyle.badgeTag,
-                    color = palette.accentSage,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.ExtraBold
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    SharedIconButton(
+                        label = "←",
+                        buttonSize = if (isShortScreen) 40.dp else 44.dp,
+                        onClick = onDismiss
+                    )
+                    Text(
+                        text = tr("Настройки", "Settings"),
+                        color = palette.textPrimary,
+                        fontSize = if (isShortScreen) 20.sp else 23.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        maxLines = 1
+                    )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .clip(palette.shape(11.dp))
+                        .background(palette.accentSageSoft)
+                        .border(1.4.dp, palette.accentSage, palette.shape(11.dp))
+                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                ) {
+                    Text(
+                        text = settings.visualStyle.badgeTag,
+                        color = palette.textPrimary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        maxLines = 1
+                    )
+                }
             }
-        },
-        text = {
-            Box(
+
+            // Main Settings Surface (fills available height cleanly, scrollable on very short displays)
+            Column(
                 modifier = Modifier
+                    .widthIn(max = contentMaxW)
                     .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
+                    .weight(1f)
+                    .clip(cardShape)
+                    .background(palette.surface)
+                    .border(palette.frameBorderDp(2.dp), palette.border, cardShape)
+                    .padding(
+                        horizontal = if (isWide) 18.dp else 14.dp,
+                        vertical = if (isShortScreen) 10.dp else 14.dp
+                    )
+                    .verticalScroll(settingsScroll),
+                verticalArrangement = Arrangement.spacedBy(if (isShortScreen) 8.dp else 10.dp)
             ) {
                 if (isWide) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
                         verticalAlignment = Alignment.Top
                     ) {
                         Box(modifier = Modifier.weight(1f)) { styleAndThemeBlock() }
                         Box(modifier = Modifier.weight(1f)) { togglesAndActionsBlock() }
                     }
                 } else {
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        styleAndThemeBlock()
-                        HorizontalDivider(color = palette.border.copy(alpha = 0.35f), thickness = 1.dp)
-                        togglesAndActionsBlock()
-                    }
+                    styleAndThemeBlock()
+                    HorizontalDivider(color = palette.border.copy(alpha = 0.35f), thickness = 1.dp)
+                    togglesAndActionsBlock()
                 }
             }
-        },
-        confirmButton = {
-            TactilePrimaryButton(
-                text = tr("Готово", "Done"),
-                onClick = onDismiss,
-                modifier = Modifier.widthIn(min = 112.dp)
-            )
-        },
-        dismissButton = if (showRestartButton) {
-            {
-                TactileSecondaryButton(
-                    text = tr("🔄 Заново", "🔄 Restart"),
-                    compact = true,
-                    onClick = onRestart
+
+            Spacer(modifier = Modifier.height(if (isShortScreen) 6.dp else 10.dp))
+
+            // Pinned Bottom Action Bar (always cleanly above system navigation bar!)
+            Row(
+                modifier = Modifier
+                    .widthIn(max = contentMaxW)
+                    .fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (showRestartButton) {
+                    TactileSecondaryButton(
+                        text = tr("🔄 Заново", "🔄 Restart"),
+                        onClick = onRestart,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                TactilePrimaryButton(
+                    text = tr("Готово", "Done"),
+                    onClick = onDismiss,
+                    modifier = Modifier.weight(1f)
                 )
             }
-        } else {
-            null
         }
-    )
+    }
 
+    // Standard popup dialogs cleanly layered OVER the normal Settings screen
     if (showChangelog) {
         ChangelogDialog(onDismiss = { showChangelog = false })
     }
-
-    if (showPlayerNameDialog && onPlayerNameChange != null) {
-        PlayerNameDialog(
-            initialName = settings.playerName,
-            onSave = {
-                onPlayerNameChange(it)
-                showPlayerNameDialog = false
-            },
-            onDismiss = { showPlayerNameDialog = false }
-        )
-    }
 }
+
 
 @Composable
 private fun CompactChoiceChip(
@@ -1801,12 +1821,12 @@ private fun tutorialStepsFor(game: HubGame): List<String> = when (game) {
     HubGame.BLOCK_BLAST -> listOf(
         t("Перетаскивай фигуры из 3 слотов на сетку 8×8. При наведении поле подсветит сгорающие линии.", "Drag shapes from 3 slots onto the 8×8 grid. Matching lines highlight on hover."),
         t("Заполни целиком ряд или столбец — он очистится. Очистки подряд дают комбо!", "Fill a full row or column to clear it. Consecutive clears build combos!"),
-        t("Без таймера и спешки: в любой момент доступна отмена хода ↩.", "No timers or rush: Undo ↩ is always available.")
+        t("Без таймера и спешки. Если застрянешь, попробуй бустер.", "Take your time. Try a booster if you get stuck.")
     )
     HubGame.WATER_SORT -> listOf(
         t("Нажми на колбу, а затем на другую — чтобы перелить верхний цвет.", "Tap one flask, then another to pour the top color."),
         t("Лить можно в пустую колбу или поверх такого же цвета, если есть место.", "Pour into an empty flask or onto the same color with room."),
-        t("Собери в каждой колбе один цвет. Отмена ↩ и «+1 колба» всегда под рукой.", "Sort one color per flask. Undo ↩ and «+1 Flask» are always handy.")
+        t("Собери в каждой колбе один цвет. Бустер «Пустая колба» освободит место.", "Sort one color per flask. The Empty Flask booster gives you extra room.")
     )
     HubGame.TETRIS -> listOf(
         t("Управляй кнопками (◀ ▶ ↻ ▼ ⤓) или прямо по полю: тап — поворот, свайп вбок — сдвиг, вниз — сброс.", "Use buttons (◀ ▶ ↻ ▼ ⤓) or gestures: tap to rotate, swipe to move, swipe down to drop."),
@@ -1816,22 +1836,22 @@ private fun tutorialStepsFor(game: HubGame): List<String> = when (game) {
     HubGame.ARROWS -> listOf(
         t("Тапай по стрелкам со свободным выходом до края поля — они улетят с доски.", "Tap arrows with a clear path to the edge — they fly right off!"),
         t("Если на пути стоит другая стрелка, блок отскочит — сначала убери мешающие.", "If another arrow blocks the path, clear the blockers first."),
-        t("«💡 Подсказка» покажет свободный ход, а ↩ вернёт шаг назад.", "«💡 Hint» highlights a free arrow, and ↩ undoes your move.")
+        t("💡 Подсказка покажет свободную стрелку. В одиночной игре три ошибки перезапускают уровень.", "The 💡 hint shows an arrow you can clear. In solo play, three mistakes restart the level.")
     )
     HubGame.GAME_2048 -> listOf(
         t("Свайпай по полю в любую сторону — все плитки сдвинутся туда.", "Swipe in any direction to slide all tiles together."),
         t("Одинаковые плитки объединяются в удвоенное число (2+2→4, 4+4→8...).", "Matching tiles merge into double value (2+2→4, 4+4→8...)."),
-        t("Собери 2048 и играй дальше! Кнопка ↩ отменяет неудачный свайп.", "Reach 2048 and keep going! Tap ↩ to undo a slip.")
+        t("Собери 2048 и играй дальше!", "Reach 2048 and keep going!")
     )
     HubGame.MATCH_THREE -> listOf(
         t("Меняй соседние самоцветы свайпом или двумя касаниями, собирая 3+ в ряд.", "Swap adjacent gems by swiping or tapping to match 3+ in a row."),
         t("4 в ряд дают полосатую фишку (очищает линию), 5 или угол L/T — бомбу 3×3.", "Match 4 for a line-clearing gem, or 5 / L-shape for a 3×3 bomb."),
-        t("Без таймеров и жизней: отмена ↩ и подсказка 💡 всегда доступны.", "No timers or lives: Undo ↩ and Hint 💡 are always ready.")
+        t("Тапни по бонусному самоцвету, чтобы запустить его эффект.", "Tap a special gem to trigger its effect.")
     )
     HubGame.LINES_98 -> listOf(
         t("Нажми на шарик, затем на свободную клетку — он прокатится туда по свободному пути.", "Tap an orb, then an empty cell to roll it along an open path."),
         t("Собери 5+ шаров одного цвета в линию (прямо или по диагонали) — они сгорят.", "Line up 5+ matching orbs horizontally, vertically, or diagonally."),
-        t("Маленькие точки показывают следующие 3 шара. Кнопка ↩ отменяет ход.", "Small dots preview the next 3 orbs. Tap ↩ to undo.")
+        t("Маленькие точки показывают следующие 3 шара.", "Small dots show the next three orbs.")
     )
 }
 
@@ -2021,7 +2041,7 @@ fun SharedAboutDialog(onDismiss: () -> Unit) {
                             color = palette.textPrimary
                         )
                         Text(
-                            text = tr("Версия 2.9.9 • Дуэли 2P • Саундтрек • Маскот", "Version 2.9.9 • 2P Duels • Soundtrack • Mascot"),
+                            text = tr("Версия ${ChillVersionInfo.CURRENT_VERSION_NAME} • Дуэли 2P • Саундтрек • Маскот", "Version ${ChillVersionInfo.CURRENT_VERSION_NAME} • 2P Duels • Soundtrack • Mascot"),
                             fontSize = 12.sp,
                             color = palette.textSecondary
                         )
@@ -2047,7 +2067,7 @@ fun SharedAboutDialog(onDismiss: () -> Unit) {
                         color = palette.textPrimary
                     )
                     Text(
-                        text = tr("Версия 2.9.9 • Дуэли 2P • Саундтрек • Маскот", "Version 2.9.9 • 2P Duels • Soundtrack • Mascot"),
+                        text = tr("Версия ${ChillVersionInfo.CURRENT_VERSION_NAME} • Дуэли 2P • Саундтрек • Маскот", "Version ${ChillVersionInfo.CURRENT_VERSION_NAME} • 2P Duels • Soundtrack • Mascot"),
                         fontSize = 13.sp,
                         color = palette.textSecondary,
                         fontWeight = FontWeight.Medium,
@@ -2177,6 +2197,257 @@ private fun PowerSelector(
                 Text(tr("Временная экономия энергии", "Temporary power saving"),
                     Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
                     color = palette.textSecondary, fontSize = 12.sp)
+            }
+        }
+    }
+}
+
+enum class UniformDialogButtonTone { PRIMARY, BLUE, NEUTRAL }
+
+/**
+ * Full-width, fixed-height volumetric button for game modals so every action button
+ * in Pause / Deadlock / Campaign / Win dialogs has the exact same width and height across all 4 styles & 3 themes.
+ */
+@Composable
+fun UniformDialogButton(
+    text: String,
+    tone: UniformDialogButtonTone,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    compactHeight: Boolean = false
+) {
+    val palette = LocalAppPalette.current
+    val (iconType, cleanText) = remember(text) { splitIconAndLabel(text) }
+    val faceTop = when (tone) {
+        UniformDialogButtonTone.PRIMARY -> if (palette.isHighContrast) palette.accentSage else brightenForCap(palette.accentSage, 0.16f)
+        UniformDialogButtonTone.BLUE -> if (palette.isHighContrast) palette.accentBlue else brightenForCap(palette.accentBlue, 0.16f)
+        UniformDialogButtonTone.NEUTRAL -> palette.surfaceTop
+    }
+    val faceBottom = when (tone) {
+        UniformDialogButtonTone.PRIMARY -> if (palette.isHighContrast) palette.accentSage else darkenForLip(palette.accentSage, 0.08f)
+        UniformDialogButtonTone.BLUE -> if (palette.isHighContrast) palette.accentBlue else darkenForLip(palette.accentBlue, 0.10f)
+        UniformDialogButtonTone.NEUTRAL -> palette.surfaceAlt
+    }
+    val lipColor = when (tone) {
+        UniformDialogButtonTone.PRIMARY -> palette.accentSageLip
+        UniformDialogButtonTone.BLUE -> darkenForLip(palette.accentBlue, 0.28f)
+        UniformDialogButtonTone.NEUTRAL -> palette.surfaceLip
+    }
+    val borderColor = when (tone) {
+        UniformDialogButtonTone.PRIMARY -> if (palette.isHighContrast || palette.isRetro) palette.border else palette.comicInk
+        UniformDialogButtonTone.BLUE -> palette.accentBlue
+        UniformDialogButtonTone.NEUTRAL -> palette.border
+    }
+    val inkColor = when (tone) {
+        UniformDialogButtonTone.PRIMARY -> palette.onAccent
+        UniformDialogButtonTone.BLUE -> if (palette.isHighContrast) Color.Black else Color.White
+        UniformDialogButtonTone.NEUTRAL -> palette.textPrimary
+    }
+    val btnHeight = if (compactHeight) 44.dp else 50.dp
+
+    Volumetric3DSurface(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(btnHeight),
+        faceTop = faceTop,
+        faceBottom = faceBottom,
+        lipColor = lipColor,
+        borderColor = borderColor,
+        cornerDp = 18.dp,
+        depthDp = if (compactHeight) 4.5.dp else 5.5.dp,
+        isAccentFace = tone != UniformDialogButtonTone.NEUTRAL,
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
+        onClick = onClick
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
+        ) {
+            if (iconType != null) {
+                ChillVectorIcon(
+                    type = iconType,
+                    size = if (compactHeight) 18.dp else 20.dp,
+                    tint = inkColor,
+                    accent = inkColor
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+            }
+            Text(
+                text = cleanText,
+                color = inkColor,
+                fontSize = if (palette.isRetro) 12.sp else if (compactHeight) 14.sp else 15.sp,
+                fontWeight = FontWeight.ExtraBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+/**
+ * In-game system Back popup across all 8 games:
+ * Two equal-sized buttons ("Заново" and "Выйти из игры") + Foxy, styled for all 4 skins & 3 themes.
+ */
+@Composable
+fun GameBackMenuDialog(
+    gameTitle: String,
+    onRestart: () -> Unit,
+    onExitGame: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val palette = LocalAppPalette.current
+    val cfg = LocalConfiguration.current
+    val isShortH = cfg.screenHeightDp < 520
+    val safePad = rememberSafeDialogPadding()
+    val maxW = rememberDialogMaxWidth()
+    val shape = palette.shape(28.dp)
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
+    ) {
+        val backdropInteraction = remember { MutableInteractionSource() }
+        val cardInteraction = remember { MutableInteractionSource() }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .clickable(interactionSource = backdropInteraction, indication = null, onClick = onDismiss)
+                .padding(safePad),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(
+                modifier = Modifier
+                    .widthIn(max = maxW)
+                    .fillMaxWidth()
+                    .clip(shape)
+                    .background(palette.surface)
+                    .border(palette.frameBorderDp(2.2.dp), palette.border, shape)
+                    .clickable(interactionSource = cardInteraction, indication = null, onClick = {})
+                    .padding(horizontal = 18.dp, vertical = if (isShortH) 12.dp else 16.dp),
+                verticalArrangement = Arrangement.spacedBy(if (isShortH) 8.dp else 12.dp)
+            ) {
+                MascotDialogTitle(
+                    pose = MascotPose.PAUSE,
+                    title = gameTitle,
+                    subtitle = tr("Что делаем дальше?", "What would you like to do?"),
+                    mascotSize = if (isShortH) 56.dp else 76.dp
+                )
+                Text(
+                    text = tr(
+                        "Можно начать уровень с чистого листа или выйти в меню выбора режима.",
+                        "Start fresh or head back to the mode menu."
+                    ),
+                    color = palette.textSecondary,
+                    fontSize = 14.sp,
+                    lineHeight = 20.sp
+                )
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    UniformDialogButton(
+                        text = tr("🔄 Заново", "🔄 Restart"),
+                        tone = UniformDialogButtonTone.PRIMARY,
+                        compactHeight = isShortH,
+                        onClick = onRestart
+                    )
+                    UniformDialogButton(
+                        text = tr("← Выйти из игры", "← Exit Game"),
+                        tone = UniformDialogButtonTone.NEUTRAL,
+                        compactHeight = isShortH,
+                        onClick = onExitGame
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Unified Deadlock / Game Over dialog across all 8 games:
+ * Always presents 3 equal-sized buttons:
+ *  1) "🔄 Заново" (restart current level / game)
+ *  2) "⚡ Бустер" (returns to the main game screen to pick a booster)
+ *  3) "← Выйти из игры" (save and exit to mode menu)
+ */
+@Composable
+fun GameDeadlockDialog(
+    title: String,
+    subtitle: String,
+    message: String,
+    onUseBooster: () -> Unit,
+    onRestart: () -> Unit,
+    onExitGame: () -> Unit
+) {
+    val palette = LocalAppPalette.current
+    val cfg = LocalConfiguration.current
+    val isShortH = cfg.screenHeightDp < 520
+    val safePad = rememberSafeDialogPadding()
+    val maxW = rememberDialogMaxWidth()
+    val shape = palette.shape(28.dp)
+
+    Dialog(
+        onDismissRequest = {},
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(safePad),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(
+                modifier = Modifier
+                    .widthIn(max = maxW)
+                    .fillMaxWidth()
+                    .clip(shape)
+                    .background(palette.surface)
+                    .border(palette.frameBorderDp(2.2.dp), palette.border, shape)
+                    .padding(horizontal = 18.dp, vertical = if (isShortH) 12.dp else 16.dp),
+                verticalArrangement = Arrangement.spacedBy(if (isShortH) 8.dp else 12.dp)
+            ) {
+                MascotDialogTitle(
+                    pose = MascotPose.TRY_AGAIN,
+                    title = title,
+                    subtitle = subtitle,
+                    mascotSize = if (isShortH) 56.dp else 76.dp
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false)
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    Text(
+                        text = message,
+                        color = palette.textPrimary,
+                        fontSize = if (isShortH) 14.sp else 15.sp,
+                        lineHeight = if (isShortH) 19.sp else 21.sp
+                    )
+                }
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    UniformDialogButton(
+                        text = tr("⚡ Бустер", "⚡ Booster"),
+                        tone = UniformDialogButtonTone.PRIMARY,
+                        compactHeight = isShortH,
+                        onClick = onUseBooster
+                    )
+                    UniformDialogButton(
+                        text = tr("🔄 Заново", "🔄 Restart"),
+                        tone = UniformDialogButtonTone.BLUE,
+                        compactHeight = isShortH,
+                        onClick = onRestart
+                    )
+                    UniformDialogButton(
+                        text = tr("← Выйти из игры", "← Exit Game"),
+                        tone = UniformDialogButtonTone.NEUTRAL,
+                        compactHeight = isShortH,
+                        onClick = onExitGame
+                    )
+                }
             }
         }
     }

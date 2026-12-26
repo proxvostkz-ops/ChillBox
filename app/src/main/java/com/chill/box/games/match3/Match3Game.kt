@@ -1,5 +1,7 @@
 package com.chill.box.games.match3
 
+import com.chill.box.core.StarEconomy
+
 import android.app.Application
 import android.content.Context
 import android.graphics.Paint
@@ -31,6 +33,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
+import com.chill.box.core.CampaignDifficulty
 import com.chill.box.core.cachedBoard
 import com.chill.box.core.rememberBoardLayer
 import androidx.compose.ui.Alignment
@@ -56,6 +59,9 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.chill.box.core.AppPalette
 import com.chill.box.core.GameTutorialDialog
+import com.chill.box.core.DuelPhase
+import com.chill.box.core.FoxMoves
+import com.chill.box.core.GameFoxy
 import com.chill.box.core.HubGame
 import com.chill.box.core.HubSettingsViewModel
 import com.chill.box.core.LocalAppPalette
@@ -76,6 +82,12 @@ import androidx.compose.material3.AlertDialog
 import com.chill.box.core.StudioBoosterSpec
 import com.chill.box.core.StudioBoosterDock
 import com.chill.box.core.ChillIconType
+import com.chill.box.core.CampaignDialogEvent
+import com.chill.box.core.CampaignDialogHost
+import com.chill.box.core.GameDeadlockDialog
+import com.chill.box.core.GameBackMenuDialog
+import com.chill.box.core.CampaignProgressStore
+import com.chill.box.core.CampaignTrack
 import com.chill.box.core.MascotDialogTitle
 import com.chill.box.core.MascotPose
 import com.chill.box.core.SharedIconButton
@@ -123,7 +135,7 @@ private val M3_COLORS = listOf(
     TileColor.APRICOT
 )
 
-enum class GemSpecial { NONE, STRIPE_H, STRIPE_V, BOMB }
+enum class GemSpecial { NONE, STRIPE_H, STRIPE_V, BOMB, COLOR }
 
 enum class Match3Mode(val prefPrefix: String, val titleRu: String, val titleEn: String) {
     CLASSIC("", "Три в ряд", "Match 3"),
@@ -175,8 +187,10 @@ data class Match3UiState(
     val classicBestScore: Int = 0,
     val classicCurrentScore: Int = 0,
     val iceLevel: Int = 1,
+    val menuIceLevel: Int = 1,
     val iceGrid: List<Int> = List(M3_SIZE * M3_SIZE) { 0 }, // 0 = clean, 1 = thin ice, 2 = thick ice
     val isLevelCompleted: Boolean = false,
+    val noMoves: Boolean = false,
     val board: List<GemCell?> = List(M3_SIZE * M3_SIZE) { null },
     val score: Int = 0,
     val bestScore: Int = 0,
@@ -198,7 +212,11 @@ data class Match3UiState(
     val bombCount: Int = 3,
     val shuffleCount: Int = 3,
     val activeBooster: Match3Booster? = null,
-    val statusBanner: String? = null
+    val statusBanner: String? = null,
+    val campaignDialog: CampaignDialogEvent? = null,
+    val nextCampaignLevel: Int? = null,
+    val pendingCampaignEvent: CampaignDialogEvent? = null,
+    val inSkippedCleanup: Boolean = false
 )
 
 private data class MatchRun(
@@ -216,6 +234,8 @@ class Match3ViewModel(app: Application) : AndroidViewModel(app) {
     private val undoStack = ArrayDeque<Match3Undo>()
     private var animJob: Job? = null
     private var duelRng: Random? = null
+    private val iceCampaign = CampaignProgressStore(prefs, CampaignTrack.MATCH3_ICE)
+    private var attemptFailRecorded = false
 
     init {
         refreshMenuStats()
@@ -226,19 +246,30 @@ class Match3ViewModel(app: Application) : AndroidViewModel(app) {
             st.copy(
                 classicBestScore = prefs.getInt("best_score", 0),
                 classicCurrentScore = prefs.getInt("score", 0),
-                iceLevel = prefs.getInt("ice_level", 1).coerceAtLeast(1)
+                menuIceLevel = prefs.getInt("ice_level", 1).coerceAtLeast(1)
             )
         }
     }
 
     fun selectMode(mode: Match3Mode) {
+        duelRng = null
         animJob?.cancel()
         undoStack.clear()
         if (!restoreSession(mode)) {
             if (mode == Match3Mode.ICE_CAMPAIGN) {
-                startIceLevel(prefs.getInt("ice_level", 1).coerceAtLeast(1))
+                startIceLevel(prefs.getInt("ice_level", 1).coerceIn(1, iceCampaign.totalLevels()))
             } else {
                 startNewGame(Match3Mode.CLASSIC)
+            }
+        }
+        if (mode == Match3Mode.ICE_CAMPAIGN) {
+            val openEv = iceCampaign.onModeOpened(_uiState.value.iceLevel)
+            val snap = iceCampaign.read()
+            _uiState.update {
+                it.copy(
+                    campaignDialog = openEv,
+                    inSkippedCleanup = snap.inSkippedCleanup
+                )
             }
         }
     }
@@ -291,15 +322,17 @@ class Match3ViewModel(app: Application) : AndroidViewModel(app) {
         duelRng = null
         animJob?.cancel()
         undoStack.clear()
-        val lvl = level.coerceAtLeast(1)
+        attemptFailRecorded = false
+        val lvl = level.coerceIn(1, iceCampaign.totalLevels())
         val board = generatePlayableBoard()
-        val ice = generateIcePattern(lvl)
+        val ice = generateCampaignIce(lvl)
         val cur = _uiState.value
         _uiState.value = Match3UiState(
             mode = Match3Mode.ICE_CAMPAIGN,
             classicBestScore = prefs.getInt("best_score", 0),
             classicCurrentScore = prefs.getInt("score", 0),
             iceLevel = lvl,
+            menuIceLevel = lvl,
             iceGrid = ice,
             isLevelCompleted = false,
             board = board,
@@ -314,18 +347,93 @@ class Match3ViewModel(app: Application) : AndroidViewModel(app) {
             shuffleCount = prefs.getInt("b_shuffle", cur.shuffleCount.coerceAtLeast(3)),
             activeBooster = null,
             boardSpawnNanos = System.nanoTime(),
-            statusBanner = null
+            statusBanner = null,
+            campaignDialog = null,
+            nextCampaignLevel = null,
+            pendingCampaignEvent = null,
+            inSkippedCleanup = iceCampaign.read().inSkippedCleanup
         )
         saveSession()
     }
 
     fun nextIceLevel() {
-        startIceLevel(_uiState.value.iceLevel + 1)
+        val st = _uiState.value
+        val pendingEv = st.pendingCampaignEvent
+        if (pendingEv != null) {
+            _uiState.update {
+                it.copy(
+                    isLevelCompleted = false,
+                    pendingCampaignEvent = null,
+                    campaignDialog = pendingEv
+                )
+            }
+            return
+        }
+        val target = st.nextCampaignLevel ?: (st.iceLevel + 1).coerceAtMost(iceCampaign.totalLevels())
+        startIceLevel(target)
+    }
+
+    fun acceptIceSkip() {
+        val curLvl = _uiState.value.iceLevel
+        val (nextLvl, revealEv) = iceCampaign.acceptSkipLevel(curLvl)
+        if (revealEv != null) {
+            _uiState.update {
+                it.copy(
+                    noMoves = false,
+                    campaignDialog = revealEv,
+                    inSkippedCleanup = true
+                )
+            }
+            prefs.edit().putInt("ice_level", nextLvl).putString("ice_grid", "").apply()
+            refreshMenuStats()
+        } else {
+            startIceLevel(nextLvl)
+        }
+    }
+
+    fun declineIceSkip() {
+        val curLvl = _uiState.value.iceLevel
+        iceCampaign.declineSkipOffer(curLvl)
+        _uiState.update { it.copy(campaignDialog = null) }
+        startIceLevel(curLvl)
+    }
+
+    fun startSkippedIceLevel(level: Int) {
+        _uiState.update { it.copy(campaignDialog = null) }
+        startIceLevel(level)
+    }
+
+    fun acceptNewIceLevels(resumeLevel: Int) {
+        val target = resumeLevel.coerceIn(1, iceCampaign.totalLevels())
+        _uiState.update { it.copy(campaignDialog = null) }
+        if (target != _uiState.value.iceLevel || _uiState.value.isLevelCompleted) {
+            startIceLevel(target)
+        }
+    }
+
+    fun dismissNoMovesForBooster() {
+        _uiState.update { it.copy(noMoves = false) }
+        showTempBanner(t("⚡ Выбери бустер снизу!", "⚡ Pick a booster below!"))
+    }
+
+    fun replayIceFromStart() {
+        iceCampaign.resetForReplayFromLevel1()
+        _uiState.update { it.copy(campaignDialog = null, pendingCampaignEvent = null, nextCampaignLevel = null) }
+        startIceLevel(1)
     }
 
     fun startNewGame(modeOverride: Match3Mode = _uiState.value.mode) {
         if (modeOverride == Match3Mode.ICE_CAMPAIGN) {
-            startIceLevel(_uiState.value.iceLevel)
+            val st = _uiState.value
+            if (duelRng == null && !st.isLevelCompleted && !attemptFailRecorded) {
+                attemptFailRecorded = true
+                val offer = iceCampaign.recordFailedAttempt(st.iceLevel)
+                if (offer != null) {
+                    _uiState.update { it.copy(campaignDialog = offer) }
+                    return
+                }
+            }
+            startIceLevel(st.iceLevel)
             return
         }
         animJob?.cancel()
@@ -337,7 +445,7 @@ class Match3ViewModel(app: Application) : AndroidViewModel(app) {
             mode = Match3Mode.CLASSIC,
             classicBestScore = best,
             classicCurrentScore = 0,
-            iceLevel = prefs.getInt("ice_level", 1).coerceAtLeast(1),
+            menuIceLevel = prefs.getInt("ice_level", 1).coerceAtLeast(1),
             iceGrid = List(M3_SIZE * M3_SIZE) { 0 },
             isLevelCompleted = false,
             board = board,
@@ -355,6 +463,19 @@ class Match3ViewModel(app: Application) : AndroidViewModel(app) {
             statusBanner = null
         )
         saveSession()
+    }
+
+    private fun generateCampaignIce(level: Int): List<Int> {
+        val layout = generateIcePattern(level)
+        val cells = (0 until M3_SIZE * M3_SIZE).sortedWith(
+            compareBy<Int> { if (level <= 20) 0 else if (layout[it] > 0) 0 else 1 }
+                .thenBy { abs(it / M3_SIZE - 3.5f) + abs(it % M3_SIZE - 3.5f) }
+        ).take(CampaignDifficulty.iceCells(level))
+        val thickIce = cells.sortedBy { if (layout[it] == 2) 0 else 1 }
+            .take(CampaignDifficulty.iceDoubleCells(level)).toSet()
+        return MutableList(M3_SIZE * M3_SIZE) { 0 }.apply {
+            for (i in cells) this[i] = if (i in thickIce) 2 else 1
+        }
     }
 
     private fun generateIcePattern(level: Int): List<Int> {
@@ -401,18 +522,18 @@ class Match3ViewModel(app: Application) : AndroidViewModel(app) {
 
     fun showHint(hubVm: HubSettingsViewModel) {
         val cur = _uiState.value
-        if (cur.isAnimating) return
-        val move = findValidSwap(cur.board) ?: return
+        if (cur.isAnimating || cur.noMoves) return
+        val move = findPlayableGemMove(cur.board) ?: return
         hubVm.playTileTick(3)
         _uiState.update { it.copy(hintPair = move, hintStartTimeNanos = System.nanoTime()) }
     }
 
     fun onBoosterClicked(type: Match3Booster, hubVm: HubSettingsViewModel) {
         val cur = _uiState.value
-        if (cur.isAnimating) return
+        if (cur.isAnimating || cur.noMoves) return
         when (type) {
             Match3Booster.SHUFFLE -> {
-                val price = 100
+                val price = StarEconomy.BASIC
                 val useFree = cur.shuffleCount > 0
                 if (!useFree && !hubVm.trySpendStars(price)) {
                     hubVm.playBlockedBump()
@@ -438,23 +559,23 @@ class Match3ViewModel(app: Application) : AndroidViewModel(app) {
             Match3Booster.HAMMER -> {
                 if (cur.activeBooster == Match3Booster.HAMMER) {
                     _uiState.update { it.copy(activeBooster = null) }
-                } else if (cur.hammerCount > 0 || hubVm.stars.value >= 120) {
+                } else if (cur.hammerCount > 0 || hubVm.stars.value >= StarEconomy.UTILITY) {
                     hubVm.playButtonClick()
                     _uiState.update { it.copy(activeBooster = Match3Booster.HAMMER, selectedIndex = null) }
                 } else {
                     hubVm.playBlockedBump()
-                    showTempBanner(t("Подкопим? Нужно 120 ⭐", "Let’s save up! Need 120 ⭐"))
+                    showTempBanner(t("Подкопим? Нужно ${StarEconomy.UTILITY} ⭐", "Let’s save up! Need ${StarEconomy.UTILITY} ⭐"))
                 }
             }
             Match3Booster.BOMB_3X3 -> {
                 if (cur.activeBooster == Match3Booster.BOMB_3X3) {
                     _uiState.update { it.copy(activeBooster = null) }
-                } else if (cur.bombCount > 0 || hubVm.stars.value >= 200) {
+                } else if (cur.bombCount > 0 || hubVm.stars.value >= StarEconomy.MAJOR) {
                     hubVm.playButtonClick()
                     _uiState.update { it.copy(activeBooster = Match3Booster.BOMB_3X3, selectedIndex = null) }
                 } else {
                     hubVm.playBlockedBump()
-                    showTempBanner(t("Подкопим? Нужно 200 ⭐", "Let’s save up! Need 200 ⭐"))
+                    showTempBanner(t("Подкопим? Нужно ${StarEconomy.MAJOR} ⭐", "Let’s save up! Need ${StarEconomy.MAJOR} ⭐"))
                 }
             }
         }
@@ -474,7 +595,7 @@ class Match3ViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun triggerTargetedBooster(booster: Match3Booster, centerIdx: Int, hubVm: HubSettingsViewModel) {
         val cur = _uiState.value
-        val price = if (booster == Match3Booster.HAMMER) 120 else 200
+        val price = if (booster == Match3Booster.HAMMER) StarEconomy.UTILITY else StarEconomy.MAJOR
         val useFree = if (booster == Match3Booster.HAMMER) cur.hammerCount > 0 else cur.bombCount > 0
         if (!useFree && !hubVm.trySpendStars(price)) {
             hubVm.playBlockedBump()
@@ -532,12 +653,19 @@ class Match3ViewModel(app: Application) : AndroidViewModel(app) {
             val bText = if (booster == Match3Booster.BOMB_3X3) t("💣 Ба-бах! Взрыв 3×3! +$gained", "💣 Boom! 3×3 blast! +$gained") else t("🔨 Хрусть! +$gained", "🔨 Crunch! +$gained")
 
             val wonIce = cur.mode == Match3Mode.ICE_CAMPAIGN && nextIce.all { it == 0 }
-            if (wonIce) { hubVm.playVictoryChime(); hubVm.addStars(45) }
+            if (wonIce) { hubVm.playVictoryChime(); hubVm.addStars(StarEconomy.MATCH_ICE) }
+            val icePlan = if (wonIce && duelRng == null) {
+                attemptFailRecorded = false
+                iceCampaign.onLevelCompleted(cur.iceLevel)
+            } else null
             _uiState.update { st ->
                 st.copy(
                     board = working.toList(),
                     iceGrid = nextIce,
                     isLevelCompleted = wonIce,
+                    nextCampaignLevel = icePlan?.nextLevel ?: st.nextCampaignLevel,
+                    pendingCampaignEvent = icePlan?.event ?: st.pendingCampaignEvent,
+                    inSkippedCleanup = if (cur.mode == Match3Mode.ICE_CAMPAIGN) iceCampaign.read().inSkippedCleanup else st.inSkippedCleanup,
                     score = nextScore,
                     bestScore = nextBest,
                     poppingFx = pops,
@@ -575,8 +703,8 @@ class Match3ViewModel(app: Application) : AndroidViewModel(app) {
             }
             _uiState.update { it.copy(board = nextBoard.toList(), poppingFx = emptyList(), fallingFx = falls) }
             delay(220L)
-            val finalBoard = if (findValidSwap(nextBoard) != null) nextBoard else generatePlayableBoard()
-            _uiState.update { it.copy(board = finalBoard, fallingFx = emptyList(), isAnimating = false) }
+            val stuck = !wonIce && findPlayableGemMove(nextBoard) == null
+            _uiState.update { it.copy(board = nextBoard, noMoves = stuck, fallingFx = emptyList(), isAnimating = false) }
             saveSession()
             clearBannerLater(bText)
         }
@@ -584,7 +712,7 @@ class Match3ViewModel(app: Application) : AndroidViewModel(app) {
 
     fun onCellTapped(col: Int, row: Int, hubVm: HubSettingsViewModel) {
         val cur = _uiState.value
-        if (cur.isAnimating) return
+        if (cur.isAnimating || cur.noMoves) return
         if (col !in 0 until M3_SIZE || row !in 0 until M3_SIZE) return
         val idx = row * M3_SIZE + col
         if (cur.board[idx] == null) return
@@ -592,6 +720,11 @@ class Match3ViewModel(app: Application) : AndroidViewModel(app) {
         val armed = cur.activeBooster
         if (armed == Match3Booster.HAMMER || armed == Match3Booster.BOMB_3X3) {
             triggerTargetedBooster(armed, idx, hubVm)
+            return
+        }
+
+        if (cur.board[idx]?.special != GemSpecial.NONE) {
+            attemptSwap(idx, idx, hubVm)
             return
         }
 
@@ -618,7 +751,7 @@ class Match3ViewModel(app: Application) : AndroidViewModel(app) {
 
     fun onSwipeFrom(col: Int, row: Int, dCol: Int, dRow: Int, hubVm: HubSettingsViewModel) {
         val cur = _uiState.value
-        if (cur.isAnimating) return
+        if (cur.isAnimating || cur.noMoves) return
         if (cur.activeBooster != null) { onCellTapped(col, row, hubVm); return }
         val nc = col + dCol
         val nr = row + dRow
@@ -629,7 +762,7 @@ class Match3ViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun attemptSwap(a: Int, b: Int, hubVm: HubSettingsViewModel) {
         val cur = _uiState.value
-        if (cur.isAnimating) return
+        if (cur.isAnimating || cur.noMoves) return
         val gemA = cur.board[a] ?: return
         val gemB = cur.board[b] ?: return
 
@@ -637,9 +770,10 @@ class Match3ViewModel(app: Application) : AndroidViewModel(app) {
         swappedBoard[a] = gemB
         swappedBoard[b] = gemA
 
-        val bothSpecial = gemA.special != GemSpecial.NONE && gemB.special != GemSpecial.NONE
-        val runs = findMatchRuns(swappedBoard)
-        val valid = bothSpecial || runs.isNotEmpty()
+        val singleSpecial = a == b && gemA.special != GemSpecial.NONE
+        val bothSpecial = a != b && gemA.special != GemSpecial.NONE && gemB.special != GemSpecial.NONE
+        val runs = if (singleSpecial) emptyList() else findMatchRuns(swappedBoard)
+        val valid = singleSpecial || bothSpecial || runs.isNotEmpty()
 
         animJob?.cancel()
         animJob = viewModelScope.launch {
@@ -648,11 +782,13 @@ class Match3ViewModel(app: Application) : AndroidViewModel(app) {
                     selectedIndex = null,
                     hintPair = null,
                     isAnimating = true,
-                    swapAnim = SwapAnim(a, b, gemA, gemB, isRevert = false, startTimeNanos = System.nanoTime())
+                    swapAnim = if (singleSpecial) null else SwapAnim(a, b, gemA, gemB, isRevert = false, startTimeNanos = System.nanoTime())
                 )
             }
-            hubVm.playTileTick(1)
-            delay(170L)
+            if (!singleSpecial) {
+                hubVm.playTileTick(1)
+                delay(170L)
+            }
 
             if (!valid) {
                 hubVm.playBlockedBump()
@@ -687,11 +823,15 @@ class Match3ViewModel(app: Application) : AndroidViewModel(app) {
                 val clearSet = HashSet<Int>()
                 val spawnSpecials = HashMap<Int, GemCell>()
 
-                if (initialSpecialCombo) {
+                if (singleSpecial && combo == 0) {
+                    clearSet.add(a)
+                } else if (initialSpecialCombo) {
                     initialSpecialCombo = false
                     clearSet.add(a)
                     clearSet.add(b)
-                    if (gemA.special == GemSpecial.BOMB || gemB.special == GemSpecial.BOMB) {
+                    if (gemA.special == GemSpecial.COLOR || gemB.special == GemSpecial.COLOR) {
+                        // Both gems resolve their own effects during chain expansion below.
+                    } else if (gemA.special == GemSpecial.BOMB || gemB.special == GemSpecial.BOMB) {
                         val cr = b / M3_SIZE
                         val cc = b % M3_SIZE
                         val radius = if (gemA.special == GemSpecial.BOMB && gemB.special == GemSpecial.BOMB) 2 else 1
@@ -746,7 +886,7 @@ class Match3ViewModel(app: Application) : AndroidViewModel(app) {
                         if (run in handledRuns) continue
                         if (run.indices.size >= 5) {
                             val target = run.indices.firstOrNull { it in preferredSpawns } ?: run.indices[run.indices.size / 2]
-                            spawnSpecials[target] = GemCell(run.colorIndex, GemSpecial.BOMB)
+                            spawnSpecials[target] = GemCell(run.colorIndex, GemSpecial.COLOR)
                         } else if (run.indices.size == 4) {
                             val target = run.indices.firstOrNull { it in preferredSpawns } ?: run.indices[1]
                             val sp = if (run.horizontal) GemSpecial.STRIPE_V else GemSpecial.STRIPE_H
@@ -790,6 +930,11 @@ class Match3ViewModel(app: Application) : AndroidViewModel(app) {
                                     }
                                 }
                             }
+                            GemSpecial.COLOR -> {
+                                for (i in workingBoard.indices) {
+                                    if (workingBoard[i]?.colorIndex == g.colorIndex && clearSet.add(i)) expanded = true
+                                }
+                            }
                             GemSpecial.NONE -> {}
                         }
                     }
@@ -812,7 +957,7 @@ class Match3ViewModel(app: Application) : AndroidViewModel(app) {
                 }
 
                 val gained = clearSet.size * 10 * combo + spawnSpecials.size * 25
-                hubVm.addStars(if (combo >= 2 || spawnSpecials.isNotEmpty()) 10 else 3)
+                if (combo == 2 || (combo == 1 && spawnSpecials.isNotEmpty())) hubVm.addStars(2)
                 val nextScore = _uiState.value.score + gained
                 val nextBest = maxOf(_uiState.value.bestScore, nextScore)
                 val banner = when {
@@ -885,25 +1030,37 @@ class Match3ViewModel(app: Application) : AndroidViewModel(app) {
                 _uiState.update { it.copy(fallingFx = emptyList()) }
             }
 
-            // Ensure at least one move exists on the board
-            if (findValidSwap(workingBoard) == null) {
-                val reshuffled = generatePlayableBoard()
-                _uiState.update {
-                    it.copy(
-                        board = reshuffled,
-                        statusBanner = t("🔀 Самоцветы вперемешку!", "🔀 I’ve shuffled the gems!")
-                    )
-                }
-            }
-
-            val completedIce = _uiState.value.mode == Match3Mode.ICE_CAMPAIGN && _uiState.value.iceGrid.all { it == 0 }
+            val curSnap = _uiState.value
+            val completedIce = curSnap.mode == Match3Mode.ICE_CAMPAIGN && curSnap.iceGrid.all { it == 0 }
+            val stuckNoMoves = !completedIce && findPlayableGemMove(workingBoard) == null
             if (completedIce) {
                 hubVm.playVictoryChime()
-                hubVm.addStars(45)
+                hubVm.addStars(StarEconomy.MATCH_ICE)
             }
-            _uiState.update { it.copy(isAnimating = false, isLevelCompleted = completedIce) }
+            val icePlan = if (completedIce && duelRng == null) {
+                attemptFailRecorded = false
+                iceCampaign.onLevelCompleted(curSnap.iceLevel)
+            } else null
+            val skipOffer = if (stuckNoMoves && duelRng == null && curSnap.mode == Match3Mode.ICE_CAMPAIGN && !attemptFailRecorded) {
+                attemptFailRecorded = true
+                iceCampaign.recordFailedAttempt(curSnap.iceLevel)
+            } else null
+            _uiState.update {
+                it.copy(
+                    isAnimating = false,
+                    isLevelCompleted = completedIce,
+                    noMoves = stuckNoMoves,
+                    nextCampaignLevel = icePlan?.nextLevel ?: it.nextCampaignLevel,
+                    pendingCampaignEvent = icePlan?.event ?: it.pendingCampaignEvent,
+                    campaignDialog = skipOffer ?: it.campaignDialog,
+                    inSkippedCleanup = if (curSnap.mode == Match3Mode.ICE_CAMPAIGN) iceCampaign.read().inSkippedCleanup else it.inSkippedCleanup
+                )
+            }
             saveSession()
 
+            if (!completedIce) {
+                hubVm.foxPraise.offer(FoxMoves.gems(combo, bothSpecial, runs.any { it.indices.size >= 5 }))
+            }
             val activeBanner = _uiState.value.statusBanner
             if (activeBanner != null) {
                 viewModelScope.launch {
@@ -957,51 +1114,6 @@ class Match3ViewModel(app: Application) : AndroidViewModel(app) {
         return runs
     }
 
-    private fun findValidSwap(board: List<GemCell?>): Pair<Int, Int>? {
-        val copy = board.toMutableList()
-        fun tryPair(a: Int, b: Int): Boolean {
-            val ga = copy[a] ?: return false
-            val gb = copy[b] ?: return false
-            if (ga.special != GemSpecial.NONE && gb.special != GemSpecial.NONE) return true
-            if (ga.colorIndex == gb.colorIndex) return false
-            copy[a] = gb
-            copy[b] = ga
-            val hasMatch = hasLocalMatch(copy, a) || hasLocalMatch(copy, b)
-            copy[a] = ga
-            copy[b] = gb
-            return hasMatch
-        }
-        for (r in 0 until M3_SIZE) {
-            for (c in 0 until M3_SIZE) {
-                val idx = r * M3_SIZE + c
-                if (c + 1 < M3_SIZE && tryPair(idx, idx + 1)) return idx to (idx + 1)
-                if (r + 1 < M3_SIZE && tryPair(idx, idx + M3_SIZE)) return idx to (idx + M3_SIZE)
-            }
-        }
-        return null
-    }
-
-    private fun hasLocalMatch(board: List<GemCell?>, idx: Int): Boolean {
-        val g = board[idx] ?: return false
-        val col = g.colorIndex
-        val r = idx / M3_SIZE
-        val c = idx % M3_SIZE
-
-        var hCount = 1
-        var x = c - 1
-        while (x >= 0 && board[r * M3_SIZE + x]?.colorIndex == col) { hCount++; x-- }
-        x = c + 1
-        while (x < M3_SIZE && board[r * M3_SIZE + x]?.colorIndex == col) { hCount++; x++ }
-        if (hCount >= 3) return true
-
-        var vCount = 1
-        var y = r - 1
-        while (y >= 0 && board[y * M3_SIZE + c]?.colorIndex == col) { vCount++; y-- }
-        y = r + 1
-        while (y < M3_SIZE && board[y * M3_SIZE + c]?.colorIndex == col) { vCount++; y++ }
-        return vCount >= 3
-    }
-
     private fun generatePlayableBoard(rng: Random = duelRng ?: Random): List<GemCell?> {
         repeat(25) {
             val board = MutableList<GemCell?>(M3_SIZE * M3_SIZE) { null }
@@ -1036,7 +1148,7 @@ class Match3ViewModel(app: Application) : AndroidViewModel(app) {
 
     fun saveSession() {
         val st = _uiState.value
-        if (st.board.all { it == null }) return
+        if (duelRng != null || st.board.all { it == null }) return
         val pfx = st.mode.prefPrefix
         val serialized = st.board.joinToString(",") { g ->
             if (g == null) "-" else "${g.colorIndex}:${g.special.ordinal}"
@@ -1049,7 +1161,12 @@ class Match3ViewModel(app: Application) : AndroidViewModel(app) {
             .putInt("b_bomb", st.bombCount)
             .putInt("b_shuffle", st.shuffleCount)
         if (st.mode == Match3Mode.ICE_CAMPAIGN) {
-            editor.putInt("ice_level", if (st.isLevelCompleted) st.iceLevel + 1 else st.iceLevel)
+            val savedLvl = if (st.isLevelCompleted) {
+                st.nextCampaignLevel ?: st.iceLevel
+            } else {
+                st.iceLevel
+            }
+            editor.putInt("ice_level", savedLvl.coerceIn(1, iceCampaign.totalLevels()))
             editor.putString("ice_grid", if (st.isLevelCompleted) "" else st.iceGrid.joinToString(","))
         }
         editor.apply()
@@ -1085,15 +1202,16 @@ class Match3ViewModel(app: Application) : AndroidViewModel(app) {
             }
             val score = prefs.getInt("${pfx}score", 0)
             val best = prefs.getInt("${pfx}best_score", score).coerceAtLeast(score)
-            val finalBoard = if (findValidSwap(board) != null) board else generatePlayableBoard()
+            val stuck = findPlayableGemMove(board) == null
             _uiState.value = Match3UiState(
                 mode = mode,
                 classicBestScore = prefs.getInt("best_score", 0),
                 classicCurrentScore = prefs.getInt("score", 0),
                 iceLevel = iceLvl,
+                menuIceLevel = iceLvl,
                 iceGrid = iceGrid,
                 isLevelCompleted = false,
-                board = finalBoard,
+                board = board, noMoves = stuck,
                 score = score,
                 bestScore = best,
                 hammerCount = prefs.getInt("b_hammer", 3),
@@ -1134,14 +1252,15 @@ fun Match3GameHost(
         }
     }
     val iceLeft = state.iceGrid.count { it > 0 }
-    LaunchedEffect(isDuel, iceLeft, state.isLevelCompleted) {
+    LaunchedEffect(isDuel, iceLeft, state.isLevelCompleted, state.noMoves) {
         if (!isDuel) return@LaunchedEffect
         hubVm.duelManager.reportProgress(
             score = state.score,
             progressLabel = t("Лёд: $iceLeft", "Ice: $iceLeft"),
             force = state.isLevelCompleted
         )
-        if (state.isLevelCompleted) hubVm.duelManager.reportLocalWin(state.score)
+        if (vm.uiState.value.noMoves) hubVm.duelManager.reportLocalLoss(state.score)
+        else if (state.isLevelCompleted) hubVm.duelManager.reportLocalWin(state.score)
     }
     var showSettings by rememberSaveable { mutableStateOf(false) }
     var showAbout by rememberSaveable { mutableStateOf(false) }
@@ -1167,9 +1286,9 @@ fun Match3GameHost(
             ),
             challengeMode = StudioModeCardSpec(
                 title = tr("Лёд 8×8", "Ice 8×8"),
-                badge = tr("УРОВНИ +45 ⭐", "LEVELS +45 ⭐"),
+                badge = tr("УРОВНИ +${StarEconomy.MATCH_ICE} ⭐", "LEVELS +${StarEconomy.MATCH_ICE} ⭐"),
                 subtitle = tr("Расколи весь 1- и 2-слойный лёд под самоцветами, чтобы пройти уровень!", "Shatter all 1- and 2-layer ice tiles beneath the gems to win!"),
-                statusText = tr("Уровень ${state.iceLevel}", "Level ${state.iceLevel}"),
+                statusText = tr("Уровень ${state.menuIceLevel}", "Level ${state.menuIceLevel}"),
                 icon = ChillIconType.SNOWFLAKE,
                 isChallenge = true,
                 onClick = {
@@ -1192,14 +1311,24 @@ fun Match3GameHost(
         }
     }
 
+    var showBackMenu by rememberSaveable { mutableStateOf(false) }
     BackHandler(enabled = true) {
-        if (isDuel) { onExitToHub() } else { vm.saveSession(); inModeMenu = true }
+        when {
+            isDuel -> onExitToHub()
+            showSettings -> showSettings = false
+            showAbout -> showAbout = false
+            showTutorial -> showTutorial = false
+            showBackMenu -> showBackMenu = false
+            !state.noMoves && !state.isLevelCompleted && state.campaignDialog == null -> showBackMenu = true
+            else -> { vm.saveSession(); inModeMenu = true }
+        }
     }
 
     val latestState by rememberUpdatedState(state)
     val latestVm by rememberUpdatedState(vm)
     val latestHubVm by rememberUpdatedState(hubVm)
 
+    val restingLayer = rememberBoardLayer(palette, state.board, state.swapAnim, state.fallingFx, state.selectedIndex, state.hintPair)
     val backgroundLayer = rememberBoardLayer(palette, state.iceGrid, state.mode)
     val fallingIndices = remember(state.fallingFx) {
         state.fallingFx.mapTo(HashSet()) { it.toRow * M3_SIZE + it.col }
@@ -1236,18 +1365,9 @@ fun Match3GameHost(
     }
 
     val boardCanvas: @Composable (Modifier) -> Unit = { mod ->
-        val bloomI = if (state.lastMatchStartNanos > 0L && state.lastMatchCombo >= 2 && palette.useShaders) {
-            val start = state.lastMatchStartNanos
-            remember(start) {
-                androidx.compose.runtime.derivedStateOf {
-                    val p = ((frameTimeNanos - start) / 420_000_000f).coerceIn(0f, 1f)
-                    (1f - p) * (1f - p)
-                }
-            }.value
-        } else 0f
         Canvas(
             modifier = mod
-                .studioComboBloomShader(enabled = palette.useShaders, intensity = bloomI)
+                .studioComboBloomShader(palette.useShaders, if(state.lastMatchCombo>=2) state.lastMatchStartNanos else 0L) { frameTimeNanos }
                 .pointerInput(Unit) {
                 val swipeSlopPx = 22.dp.toPx()
                 awaitEachGesture {
@@ -1320,23 +1440,62 @@ fun Match3GameHost(
                         drawStyledWell(x = wx, y = wy, size = ws, palette = palette)
                         val iceLayer = if (state.mode == Match3Mode.ICE_CAMPAIGN) state.iceGrid.getOrElse(r * M3_SIZE + c) { 0 } else 0
                         if (iceLayer > 0) {
-                            val iceFill = if (iceLayer >= 2) Color(0xFF38BDF8).copy(alpha = 0.72f) else Color(0xFF7DD3FC).copy(alpha = 0.48f)
-                            val iceRim = if (iceLayer >= 2) Color(0xFFFFFFFF) else Color(0xFFE0F7FF)
-                            drawRoundRect(color = iceFill, topLeft = Offset(wx, wy), size = Size(ws, ws), cornerRadius = wellCorner)
+                            val iceTopCol = when {
+                                palette.isHighContrast -> if (iceLayer >= 2) Color(0xFF00E5FF) else Color(0xFF00B8D4).copy(alpha = 0.72f)
+                                !palette.isDarkSurface -> if (iceLayer >= 2) Color(0xFF0284C7).copy(alpha = 0.90f) else Color(0xFF0EA5E9).copy(alpha = 0.68f)
+                                else -> if (iceLayer >= 2) Color(0xFF0284C7).copy(alpha = 0.86f) else Color(0xFF38BDF8).copy(alpha = 0.58f)
+                            }
+                            val iceBotCol = when {
+                                palette.isHighContrast -> if (iceLayer >= 2) Color(0xFF0091EA) else Color(0xFF006064).copy(alpha = 0.72f)
+                                !palette.isDarkSurface -> if (iceLayer >= 2) Color(0xFF0369A1).copy(alpha = 0.94f) else Color(0xFF0284C7).copy(alpha = 0.76f)
+                                else -> if (iceLayer >= 2) Color(0xFF075985).copy(alpha = 0.90f) else Color(0xFF0284C7).copy(alpha = 0.64f)
+                            }
+                            val outerRim = when {
+                                palette.isHighContrast -> Color.White
+                                !palette.isDarkSurface -> if (iceLayer >= 2) Color(0xFF0C4A6E) else Color(0xFF0369A1)
+                                else -> if (iceLayer >= 2) Color(0xFFE0F2FE) else Color(0xFF7DD3FC)
+                            }
                             drawRoundRect(
-                                color = iceRim,
-                                topLeft = Offset(wx + 1.5f, wy + 1.5f),
-                                size = Size(ws - 3f, ws - 3f),
+                                brush = Brush.verticalGradient(listOf(iceTopCol, iceBotCol), wy, wy + ws),
+                                topLeft = Offset(wx, wy),
+                                size = Size(ws, ws),
+                                cornerRadius = wellCorner
+                            )
+                            drawLine(
+                                color = Color.White.copy(alpha = if (iceLayer >= 2) 0.80f else 0.62f),
+                                start = Offset(wx + ws * 0.14f, wy + ws * 0.34f),
+                                end = Offset(wx + ws * 0.34f, wy + ws * 0.14f),
+                                strokeWidth = if (iceLayer >= 2) 2.6f else 2.0f,
+                                cap = StrokeCap.Round
+                            )
+                            drawLine(
+                                color = Color.White.copy(alpha = if (iceLayer >= 2) 0.68f else 0.48f),
+                                start = Offset(wx + ws * 0.66f, wy + ws * 0.86f),
+                                end = Offset(wx + ws * 0.86f, wy + ws * 0.66f),
+                                strokeWidth = if (iceLayer >= 2) 2.4f else 1.8f,
+                                cap = StrokeCap.Round
+                            )
+                            drawRoundRect(
+                                color = outerRim,
+                                topLeft = Offset(wx + 1.2f, wy + 1.2f),
+                                size = Size(ws - 2.4f, ws - 2.4f),
                                 cornerRadius = wellCorner,
-                                style = Stroke(width = if (iceLayer >= 2) 3.2f else 2.0f)
+                                style = Stroke(width = if (iceLayer >= 2) 3.4f else 2.4f)
+                            )
+                            drawRoundRect(
+                                color = Color.White.copy(alpha = if (iceLayer >= 2) 0.86f else 0.58f),
+                                topLeft = Offset(wx + 3.6f, wy + 3.6f),
+                                size = Size(ws - 7.2f, ws - 7.2f),
+                                cornerRadius = wellCorner,
+                                style = Stroke(width = if (iceLayer >= 2) 1.8f else 1.2f)
                             )
                             if (iceLayer >= 2) {
-                                // Crisp diagonal frost crack/glint on double-layer ice
                                 drawLine(
-                                    color = Color.White.copy(alpha = 0.72f),
-                                    start = Offset(wx + ws * 0.18f, wy + ws * 0.18f),
-                                    end = Offset(wx + ws * 0.82f, wy + ws * 0.82f),
-                                    strokeWidth = 2.0f
+                                    color = Color.White.copy(alpha = 0.86f),
+                                    start = Offset(wx + ws * 0.16f, wy + ws * 0.16f),
+                                    end = Offset(wx + ws * 0.84f, wy + ws * 0.84f),
+                                    strokeWidth = 2.4f,
+                                    cap = StrokeCap.Round
                                 )
                             }
                         }
@@ -1346,70 +1505,77 @@ fun Match3GameHost(
 
             val swap = state.swapAnim
             val gemSize = cell * 0.80f
-            for (idx in 0 until M3_SIZE * M3_SIZE) {
-                if (swap != null && (idx == swap.a || idx == swap.b)) continue
-                if (idx in fallingIndices) continue
-                val gem = state.board[idx] ?: continue
+            val spawning = frameTimeNanos < state.boardSpawnNanos + 220_000_000L + (M3_SIZE-1)*36_000_000L
+            fun DrawScope.pieces(moving:Boolean) {
+                for (idx in 0 until M3_SIZE * M3_SIZE) {
 
-                val r = idx / M3_SIZE
-                val c = idx % M3_SIZE
-                val cx = left + (c + 0.5f) * cell
-                val cy = top + (r + 0.5f) * cell
+                    if (!spawning && (state.selectedIndex==idx || state.hintPair?.first==idx || state.hintPair?.second==idx) != moving) continue
+                    if (swap != null && (idx == swap.a || idx == swap.b)) continue
+                    if (idx in fallingIndices) continue
+                    val gem = state.board[idx] ?: continue
 
-                val isSelected = state.selectedIndex == idx
-                val isHinted = state.hintPair?.let { it.first == idx || it.second == idx } == true
-                val hintPulse = if (isHinted) {
-                    val elapsed = frameTimeNanos - state.hintStartTimeNanos
-                    if (elapsed < 2_200_000_000L) {
-                        0.55f + 0.45f * sin((elapsed / 1_000_000_000.0) * 9.0).toFloat()
+                    val r = idx / M3_SIZE
+                    val c = idx % M3_SIZE
+                    val cx = left + (c + 0.5f) * cell
+                    val cy = top + (r + 0.5f) * cell
+
+                    val isSelected = state.selectedIndex == idx
+                    val isHinted = state.hintPair?.let { it.first == idx || it.second == idx } == true
+                    val hintPulse = if (isHinted) {
+                        val elapsed = frameTimeNanos - state.hintStartTimeNanos
+                        if (elapsed < 2_200_000_000L) {
+                            0.55f + 0.45f * sin((elapsed / 1_000_000_000.0) * 9.0).toFloat()
+                        } else {
+                            0.85f
+                        }
                     } else {
-                        0.85f
+                        0f
                     }
-                } else {
-                    0f
-                }
 
-                if (isSelected || hintPulse > 0f) {
-                    val glowColor = if (isSelected) palette.accentSage else palette.accentBlue
-                    drawRoundRect(
-                        color = glowColor.copy(alpha = if (isSelected) 0.28f else 0.24f * hintPulse),
-                        topLeft = Offset(left + c * cell + gap / 2f, top + r * cell + gap / 2f),
-                        size = Size(cell - gap, cell - gap),
-                        cornerRadius = wellCorner
-                    )
-                    drawRoundRect(
-                        color = glowColor,
-                        topLeft = Offset(left + c * cell + gap / 2f, top + r * cell + gap / 2f),
-                        size = Size(cell - gap, cell - gap),
-                        cornerRadius = wellCorner,
-                        style = Stroke(width = if (palette.isHighContrast) 3.5f else 2.6f)
-                    )
-                }
+                    if (isSelected || hintPulse > 0f) {
+                        val glowColor = if (isSelected) palette.accentSage else palette.accentBlue
+                        drawRoundRect(
+                            color = glowColor.copy(alpha = if (isSelected) 0.28f else 0.24f * hintPulse),
+                            topLeft = Offset(left + c * cell + gap / 2f, top + r * cell + gap / 2f),
+                            size = Size(cell - gap, cell - gap),
+                            cornerRadius = wellCorner
+                        )
+                        drawRoundRect(
+                            color = glowColor,
+                            topLeft = Offset(left + c * cell + gap / 2f, top + r * cell + gap / 2f),
+                            size = Size(cell - gap, cell - gap),
+                            cornerRadius = wellCorner,
+                            style = Stroke(width = if (palette.isHighContrast) 3.5f else 2.6f)
+                        )
+                    }
 
-                val diagDelay = (c + r) * 18_000_000L
-                val spawnRaw = ((frameTimeNanos - state.boardSpawnNanos - diagDelay) / 220_000_000f).coerceIn(0f, 1f)
-                val spawnScale = if (spawnRaw >= 1f) 1f else ChillMotion.easeOutBack(spawnRaw, overshoot = 1.25f)
-                if (spawnScale <= 0.03f) continue
-                val selPulse = if (isSelected) {
-                    val elapsedSel = frameTimeNanos - state.selectedAtNanos
-                    if (elapsedSel < 2_600_000_000L) {
-                        1.08f + 0.05f * sin((elapsedSel / 1_000_000_000.0) * 8.0).toFloat()
+                    val diagDelay = (c + r) * 18_000_000L
+                    val spawnRaw = ((frameTimeNanos - state.boardSpawnNanos - diagDelay) / 220_000_000f).coerceIn(0f, 1f)
+                    val spawnScale = if (spawnRaw >= 1f) 1f else ChillMotion.easeOutBack(spawnRaw, overshoot = 1.25f)
+                    if (spawnScale <= 0.03f) continue
+                    val selPulse = if (isSelected) {
+                        val elapsedSel = frameTimeNanos - state.selectedAtNanos
+                        if (elapsedSel < 2_600_000_000L) {
+                            1.08f + 0.05f * sin((elapsedSel / 1_000_000_000.0) * 8.0).toFloat()
+                        } else {
+                            1.08f
+                        }
                     } else {
-                        1.08f
+                        1f + hintPulse * 0.06f
                     }
-                } else {
-                    1f + hintPulse * 0.06f
+                    drawMatch3Gem(
+                        center = Offset(cx, cy),
+                        size = gemSize * selPulse * spawnScale,
+                        gem = gem,
+                        palette = palette,
+                        alpha = spawnRaw.coerceIn(0f, 1f),
+                        scratchPath = scratchPath,
+                        textPaint = textPaint
+                    )
                 }
-                drawMatch3Gem(
-                    center = Offset(cx, cy),
-                    size = gemSize * selPulse * spawnScale,
-                    gem = gem,
-                    palette = palette,
-                    alpha = spawnRaw.coerceIn(0f, 1f),
-                    scratchPath = scratchPath,
-                    textPaint = textPaint
-                )
             }
+            if (!spawning) cachedBoard(restingLayer) { pieces(false) }
+            if (spawning || state.selectedIndex != null || state.hintPair != null) pieces(true)
 
             if (swap != null) {
                 val rawT = ((frameTimeNanos - swap.startTimeNanos) / swap.durationNanos.toFloat()).coerceIn(0f, 1f)
@@ -1501,6 +1667,41 @@ fun Match3GameHost(
                     textPaint = textPaint
                 )
             }
+
+            // Frost crystal corner markers drawn ABOVE gems so 1- & 2-layer ice stays unmistakably visible on Light themes
+            if (state.mode == Match3Mode.ICE_CAMPAIGN) {
+                val cornerRim = if (!palette.isDarkSurface && !palette.isHighContrast) Color(0xFF0369A1) else Color(0xFFE0F2FE)
+                for (r in 0 until M3_SIZE) {
+                    for (c in 0 until M3_SIZE) {
+                        val iceLayer = state.iceGrid.getOrElse(r * M3_SIZE + c) { 0 }
+                        if (iceLayer <= 0) continue
+                        val wx = left + c * cell + gap / 2f
+                        val wy = top + r * cell + gap / 2f
+                        val ws = cell - gap
+                        val tick = ws * 0.24f
+                        drawLine(
+                            color = cornerRim.copy(alpha = if (iceLayer >= 2) 0.96f else 0.82f),
+                            start = Offset(wx + 2.5f, wy + tick),
+                            end = Offset(wx + tick, wy + 2.5f),
+                            strokeWidth = if (iceLayer >= 2) 3.2f else 2.4f,
+                            cap = StrokeCap.Round
+                        )
+                        drawLine(
+                            color = Color.White.copy(alpha = if (iceLayer >= 2) 0.94f else 0.78f),
+                            start = Offset(wx + ws - tick, wy + ws - 2.5f),
+                            end = Offset(wx + ws - 2.5f, wy + ws - tick),
+                            strokeWidth = if (iceLayer >= 2) 2.8f else 2.0f,
+                            cap = StrokeCap.Round
+                        )
+                        if (iceLayer >= 2) {
+                            val br = (ws * 0.115f).coerceIn(3.8f, 6.8f)
+                            val bc = Offset(wx + ws - br - 3f, wy + br + 3f)
+                            drawCircle(color = Color(0xFF0369A1), radius = br, center = bc)
+                            drawCircle(color = Color.White, radius = br, center = bc, style = Stroke(width = 1.6f))
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -1512,27 +1713,27 @@ fun Match3GameHost(
             val m3Boosters = listOf(
                 StudioBoosterSpec(
                     icon = ChillIconType.HAMMER,
-                    title = tr("Молоток", "Hammer"),
+                    title = tr("Разбить камень", "Break gem"),
                     count = state.hammerCount,
-                    price = 120,
+                    price = StarEconomy.UTILITY,
                     active = state.activeBooster == Match3Booster.HAMMER,
                     enabled = !state.isAnimating,
                     onClick = { vm.onBoosterClicked(Match3Booster.HAMMER, hubVm) }
                 ),
                 StudioBoosterSpec(
                     icon = ChillIconType.BOMB,
-                    title = tr("Бомба 3×3", "3×3 Bomb"),
+                    title = tr("Взрыв 3×3", "Blast 3×3"),
                     count = state.bombCount,
-                    price = 200,
+                    price = StarEconomy.MAJOR,
                     active = state.activeBooster == Match3Booster.BOMB_3X3,
                     enabled = !state.isAnimating,
                     onClick = { vm.onBoosterClicked(Match3Booster.BOMB_3X3, hubVm) }
                 ),
                 StudioBoosterSpec(
                     icon = ChillIconType.SHUFFLE,
-                    title = tr("Тасовка", "Shuffle"),
+                    title = tr("Новое поле", "New board"),
                     count = state.shuffleCount,
-                    price = 100,
+                    price = StarEconomy.BASIC,
                     active = false,
                     enabled = !state.isAnimating,
                     onClick = { vm.onBoosterClicked(Match3Booster.SHUFFLE, hubVm) }
@@ -1626,14 +1827,6 @@ fun Match3GameHost(
                                     modifier = Modifier.weight(1f),
                                     onClick = { vm.showHint(hubVm) }
                                 )
-                                TactileSecondaryButton(
-                                    text = tr("↩ Назад", "↩ Undo"),
-                                    enabled = state.canUndo && !state.isAnimating,
-                                    fillWidth = true,
-                                    compact = true,
-                                    modifier = Modifier.weight(1f),
-                                    onClick = { vm.undo(hubVm) }
-                                )
                             }
                         }
                     }
@@ -1658,9 +1851,6 @@ fun Match3GameHost(
                         secondaryIconLabel = "💡",
                         secondaryEnabled = !state.isAnimating,
                         onSecondaryClick = { vm.showHint(hubVm) },
-                        actionIconLabel = "↩",
-                        actionEnabled = state.canUndo && !state.isAnimating,
-                        onActionClick = { vm.undo(hubVm) },
                         modifier = Modifier.widthIn(max = maxContentW)
                     )
 
@@ -1705,8 +1895,46 @@ fun Match3GameHost(
                 }
             }
 
+            if (hubSettings.isMascotWidgetVisible && !showSettings && !showAbout && !showTutorial &&
+                (!isDuel || duelState.phase == DuelPhase.PLAYING) &&
+                !state.isLevelCompleted
+            ) {
+                GameFoxy(hubVm, HubGame.MATCH_THREE)
+            }
+
+            if (state.noMoves && state.campaignDialog == null && !isDuel) {
+                GameDeadlockDialog(
+                    title = tr("Ходы закончились", "Out of moves"),
+                    subtitle = tr("Попробуем ещё раз!", "Let’s give it another go!"),
+                    message = tr(
+                        "Свободных комбинаций не осталось. Очки — ${state.score}.\nМожно вернуться на поле и выбрать бустер, начать заново или выйти из игры.",
+                        "No valid swaps left. Score • ${state.score}.\nReturn to the board to pick a booster, restart, or exit the game."
+                    ),
+                    onUseBooster = vm::dismissNoMovesForBooster,
+                    onRestart = { vm.startNewGame() },
+                    onExitGame = { vm.saveSession(); inModeMenu = true }
+                )
+            }
+
+            if (showBackMenu && !isDuel) {
+                GameBackMenuDialog(
+                    gameTitle = state.mode.title,
+                    onRestart = {
+                        showBackMenu = false
+                        vm.startNewGame()
+                    },
+                    onExitGame = {
+                        showBackMenu = false
+                        vm.saveSession()
+                        inModeMenu = true
+                    },
+                    onDismiss = { showBackMenu = false }
+                )
+            }
             VictoryConfettiOverlay(active = state.isLevelCompleted)
-            if (state.isLevelCompleted && !isDuel) {
+            if (state.isLevelCompleted && state.campaignDialog == null && !isDuel) {
+                val hasPending = state.pendingCampaignEvent != null
+                val nextNum = state.nextCampaignLevel ?: (state.iceLevel + 1)
                 AlertDialog(
                     onDismissRequest = {},
                     properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
@@ -1716,14 +1944,26 @@ fun Match3GameHost(
                     textContentColor = palette.textPrimary,
                     shape = palette.shape(28.dp),
                     title = { MascotDialogTitle(pose = MascotPose.NEXT_LEVEL, title = tr("Уровень ${state.iceLevel} позади!", "Level ${state.iceLevel} cleared!"), subtitle = tr("Слышишь? Последний хруст!", "Hear that last crack?"), mascotSize = 78.dp) },
-                    text = { Text(tr("Весь лёд расколот! Можно снимать варежки. В копилку +45 ⭐.", "All the ice is gone! I can take my mittens off now. +45 ⭐ in the bank."), fontSize = 16.sp) },
+                    text = { Text(tr("Весь лёд расколот! Можно снимать варежки. В копилку +${StarEconomy.MATCH_ICE} ⭐.", "All the ice is gone! I can take my mittens off now. +${StarEconomy.MATCH_ICE} ⭐ in the bank."), fontSize = 16.sp) },
                     confirmButton = {
                         TactilePrimaryButton(
-                            text = tr("Уровень ${state.iceLevel + 1}", "Level ${state.iceLevel + 1}"),
+                            text = if (hasPending) tr("Далее →", "Continue →") else tr("Уровень $nextNum", "Level $nextNum"),
                             onClick = vm::nextIceLevel,
                             modifier = Modifier.widthIn(min = 148.dp)
                         )
                     }
+                )
+            }
+            if (!isDuel && state.mode == Match3Mode.ICE_CAMPAIGN) {
+                CampaignDialogHost(
+                    event = state.campaignDialog,
+                    track = CampaignTrack.MATCH3_ICE,
+                    onAcceptSkip = vm::acceptIceSkip,
+                    onDeclineSkip = vm::declineIceSkip,
+                    onStartSkippedCleanup = vm::startSkippedIceLevel,
+                    onAcceptNewLevels = vm::acceptNewIceLevels,
+                    onReplayFromStart = vm::replayIceFromStart,
+                    onBackToMenu = { vm.saveSession(); inModeMenu = true }
                 )
             }
 
@@ -1871,14 +2111,14 @@ private fun DrawScope.drawMatch3Gem(
             }
         }
     } else {
-        // Juicy Modern Cartoon 2D Gems with bold comic ink outlines & glossy sparkles!
+        // Preserve the silhouette and use distinct faces for the material.
         when (gem.colorIndex % 6) {
             1 -> {
                 val s = size * 0.84f
                 drawStyledArcadeBlock(center.x - s / 2f, center.y - s / 2f, s, tileColor, palette, alpha)
             }
             5 -> {
-                drawStyledArcadeMarble(center, r, tileColor, palette, alpha, showGroundShadow = false)
+                drawStyledArcadeMarble(center, r, tileColor, palette, alpha, showGroundShadow = false, softSpecular = !palette.isHighContrast)
             }
             else -> {
                 buildShape(center.x, center.y + depth * 0.8f, r)
@@ -1886,16 +2126,16 @@ private fun DrawScope.drawMatch3Gem(
 
                 buildShape(center.x, center.y - depth * 0.15f, r)
                 if (!palette.isHighContrast) {
-                    val crown = lerp(style.top, Color.White, 0.26f)
-                    val baseShade = lerp(style.top, style.side, 0.24f)
-                    drawPath(
-                        scratchPath,
-                        brush = Brush.verticalGradient(
-                            colors = listOf(crown.copy(alpha = alpha), style.top.copy(alpha = alpha), baseShade.copy(alpha = alpha)),
-                            startY = center.y - r,
-                            endY = center.y + r
-                        )
-                    )
+                    if (palette.isCartoon) {
+                        val crown = lerp(style.top, style.rim, 0.23f)
+                        val baseShade = lerp(style.top, style.side, 0.28f)
+                        drawPath(scratchPath, Brush.verticalGradient(
+                            colors = listOf(crown, style.top, baseShade),
+                            startY = center.y - r, endY = center.y + r
+                        ), alpha = alpha)
+                    } else {
+                        drawPath(scratchPath, style.top, alpha = alpha)
+                    }
                     // Join the outer and inner vertices into a cut stone. The original
                     // contour and centre are retained for every shape and power-up.
                     if ((palette.isCartoon || palette.isLowPoly) && r > 4f) {
@@ -1916,25 +2156,25 @@ private fun DrawScope.drawMatch3Gem(
                             scratchPath.lineTo(origin.x + a.x * ratio, origin.y + a.y * ratio)
                             scratchPath.close()
                             drawPath(scratchPath, if (lit) style.rim else style.side,
-                                alpha = alpha * (if (i % 2 == 0) .61f else .37f))
+                                alpha = alpha * (if (lit) .69f else .45f))
                             a = b
                         }
                     }
                     // Style-tailored inner crystal facet & specular
                     buildShape(center.x, center.y - depth * 0.18f, r * (if (palette.isLowPoly) 0.62f else 0.56f))
-                    drawPath(scratchPath, color = Color.White.copy(alpha = alpha * (if (palette.isLowPoly) 0.34f else 0.24f)))
+                    drawPath(scratchPath, style.rim.copy(alpha = alpha * (if (palette.isLowPoly) 0.36f else 0.26f)))
                     drawPath(
                         scratchPath,
                         color = style.rim.copy(alpha = alpha * (if (palette.isLowPoly) 0.72f else 0.55f)),
                         style = Stroke(width = if (palette.isLowPoly) 1.8f else 1.4f, join = if (palette.isLowPoly) StrokeJoin.Miter else StrokeJoin.Round)
                     )
-                    if (palette.isArcade16) {
+                    if (palette.isArcade16 && gem.special == GemSpecial.NONE) {
                         val px = (r * 0.26f).coerceAtLeast(2.2f)
                         drawRect(Color.White.copy(alpha = alpha * 0.82f), Offset(center.x - r * 0.34f, center.y - r * 0.42f), Size(px, px))
-                    } else if (!palette.isLowPoly) {
+                    } else if (palette.isCartoon && gem.special == GemSpecial.NONE) {
                         drawCircle(
-                            color = Color.White.copy(alpha = alpha * 0.64f),
-                            radius = r * 0.19f,
+                            color = Color.White.copy(alpha = alpha * 0.52f),
+                            radius = r * 0.13f,
                             center = Offset(center.x - r * 0.24f, center.y - r * 0.32f)
                         )
                     }
@@ -1952,70 +2192,81 @@ private fun DrawScope.drawMatch3Gem(
         }
     }
 
-    // Special gem visual overlay (Striped or Bomb)
+    if (gem.special == GemSpecial.NONE) {
+        if (palette.isHighContrast) {
+            textPaint.color = style.textColor.toArgb()
+            textPaint.textSize = r * 0.96f
+            drawContext.canvas.nativeCanvas.drawText(
+                (gem.colorIndex + 1).toString(), center.x,
+                center.y + textPaint.textSize * 0.34f, textPaint
+            )
+        }
+        return
+    }
+
+    // Recessed face keeps effect symbols readable even on pale gems.
+    val badge = r * 0.69f
+    val backing = if (palette.isHighContrast) Color.Black else style.side
+    val ink = Color.White.copy(alpha = alpha)
+    val accent = (if (gem.special == GemSpecial.COLOR) Color(0xFFFFDD78) else Color.White).copy(alpha = alpha)
+    if (palette.isRetro || palette.isLowPoly) {
+        scratchPath.rewind()
+        val cut = badge * if (palette.isRetro) 0.18f else 0.48f
+        scratchPath.moveTo(center.x - badge, center.y - badge + cut)
+        scratchPath.lineTo(center.x - badge + cut, center.y - badge)
+        scratchPath.lineTo(center.x + badge, center.y - badge)
+        scratchPath.lineTo(center.x + badge, center.y + badge - cut)
+        scratchPath.lineTo(center.x + badge - cut, center.y + badge)
+        scratchPath.lineTo(center.x - badge, center.y + badge)
+        scratchPath.close()
+        drawPath(scratchPath, backing.copy(alpha = alpha))
+        drawPath(scratchPath, ink.copy(alpha = alpha * 0.72f), style = Stroke(width = rimW * 0.56f))
+    } else {
+        drawCircle(backing.copy(alpha = alpha), badge, center + Offset(0f, r * 0.10f))
+        drawCircle(backing.copy(alpha = alpha), badge, center)
+        drawCircle(ink.copy(alpha = alpha * 0.78f), badge, center, style = Stroke(width = rimW * 0.6f))
+    }
+    val length = badge * 0.66f
+    val mark = badge * 0.25f
+    val cap = if (palette.isRetro || palette.isLowPoly) StrokeCap.Square else StrokeCap.Round
+    val stroke = (badge * 0.16f).coerceAtLeast(1.35f)
     when (gem.special) {
-        GemSpecial.STRIPE_H -> {
-            val lineW = (size * 0.10f).coerceAtLeast(2.5f)
-            val span = r * 0.72f
-            drawLine(
-                color = Color.White.copy(alpha = alpha * 0.92f),
-                start = Offset(center.x - span, center.y - lineW * 0.9f),
-                end = Offset(center.x + span, center.y - lineW * 0.9f),
-                strokeWidth = lineW,
-                cap = StrokeCap.Round
-            )
-            drawLine(
-                color = Color.White.copy(alpha = alpha * 0.92f),
-                start = Offset(center.x - span, center.y + lineW * 0.9f),
-                end = Offset(center.x + span, center.y + lineW * 0.9f),
-                strokeWidth = lineW,
-                cap = StrokeCap.Round
-            )
-        }
-        GemSpecial.STRIPE_V -> {
-            val lineW = (size * 0.10f).coerceAtLeast(2.5f)
-            val span = r * 0.72f
-            drawLine(
-                color = Color.White.copy(alpha = alpha * 0.92f),
-                start = Offset(center.x - lineW * 0.9f, center.y - span),
-                end = Offset(center.x - lineW * 0.9f, center.y + span),
-                strokeWidth = lineW,
-                cap = StrokeCap.Round
-            )
-            drawLine(
-                color = Color.White.copy(alpha = alpha * 0.92f),
-                start = Offset(center.x + lineW * 0.9f, center.y - span),
-                end = Offset(center.x + lineW * 0.9f, center.y + span),
-                strokeWidth = lineW,
-                cap = StrokeCap.Round
-            )
-        }
-        GemSpecial.BOMB -> {
-            drawCircle(
-                color = Color.White.copy(alpha = alpha * 0.95f),
-                radius = r * 0.56f,
-                center = center,
-                style = Stroke(width = (size * 0.10f).coerceAtLeast(2.8f))
-            )
-            drawCircle(
-                color = Color.White.copy(alpha = alpha * 0.95f),
-                radius = r * 0.22f,
-                center = center
-            )
-        }
-        GemSpecial.NONE -> {
-            if (palette.isHighContrast) {
-                textPaint.color = style.textColor.toArgb()
-                textPaint.textSize = r * 0.96f
-                drawContext.canvas.nativeCanvas.drawText(
-                    (gem.colorIndex + 1).toString(),
-                    center.x,
-                    center.y + textPaint.textSize * 0.34f,
-                    textPaint
-                )
+        GemSpecial.STRIPE_H, GemSpecial.STRIPE_V -> {
+            val horizontal = gem.special == GemSpecial.STRIPE_H
+            fun at(forward: Float, across: Float) = center +
+                if (horizontal) Offset(forward, across) else Offset(across, forward)
+            drawLine(ink, at(-length, 0f), at(length, 0f), stroke, cap)
+            for (side in -1..1 step 2) {
+                drawLine(ink, at(side * length, 0f), at(side * (length - mark), -mark), stroke, cap)
+                drawLine(ink, at(side * length, 0f), at(side * (length - mark), mark), stroke, cap)
             }
         }
+        GemSpecial.BOMB -> {
+            for (row in -1..1) for (col in -1..1) {
+                val dot = center + Offset(col * mark * 1.55f, row * mark * 1.55f)
+                val radius = if (row == 0 && col == 0) mark * 0.7f else mark * 0.43f
+                if (palette.isRetro) drawRect(ink, dot - Offset(radius, radius), Size(radius * 2f, radius * 2f))
+                else drawCircle(ink, radius, dot)
+            }
+        }
+        GemSpecial.COLOR -> {
+            scratchPath.rewind()
+            for ((i, point) in specialStarContour.withIndex()) {
+                val pos = center + point * length
+                if (i == 0) scratchPath.moveTo(pos.x, pos.y) else scratchPath.lineTo(pos.x, pos.y)
+            }
+            scratchPath.close()
+            drawPath(scratchPath, accent)
+            drawPath(scratchPath, ink, style = Stroke(width = stroke * 0.60f))
+        }
+        GemSpecial.NONE -> Unit
     }
+}
+
+private val specialStarContour = Array(10) { i ->
+    val angle = (i / 5.0 - 0.5) * PI
+    val radius = if (i % 2 == 0) 1f else 0.48f
+    Offset(cos(angle).toFloat() * radius, sin(angle).toFloat() * radius)
 }
 
 // The normalized contours are independent of the board, palette and animation.
@@ -2033,3 +2284,54 @@ private val gemFacets = Array(6) { kind ->
         Offset(dx * cos(angle).toFloat(), dy * sin(angle).toFloat() + if (kind == 4) .06f else 0f)
     }
 }
+
+    internal fun findPlayableGemMove(board: List<GemCell?>): Pair<Int, Int>? {
+    val special = board.indexOfFirst { it != null && it.special != GemSpecial.NONE }
+    return if (special >= 0) special to special else findValidSwap(board)
+}
+
+internal fun findValidSwap(board: List<GemCell?>): Pair<Int, Int>? {
+        val copy = board.toMutableList()
+        fun tryPair(a: Int, b: Int): Boolean {
+            val ga = copy[a] ?: return false
+            val gb = copy[b] ?: return false
+            if (ga.special != GemSpecial.NONE && gb.special != GemSpecial.NONE) return true
+            if (ga.colorIndex == gb.colorIndex) return false
+            copy[a] = gb
+            copy[b] = ga
+            val hasMatch = hasLocalMatch(copy, a) || hasLocalMatch(copy, b)
+            copy[a] = ga
+            copy[b] = gb
+            return hasMatch
+        }
+        for (r in 0 until M3_SIZE) {
+            for (c in 0 until M3_SIZE) {
+                val idx = r * M3_SIZE + c
+                if (c + 1 < M3_SIZE && tryPair(idx, idx + 1)) return idx to (idx + 1)
+                if (r + 1 < M3_SIZE && tryPair(idx, idx + M3_SIZE)) return idx to (idx + M3_SIZE)
+            }
+        }
+        return null
+    }
+
+    private fun hasLocalMatch(board: List<GemCell?>, idx: Int): Boolean {
+        val g = board[idx] ?: return false
+        val col = g.colorIndex
+        val r = idx / M3_SIZE
+        val c = idx % M3_SIZE
+
+        var hCount = 1
+        var x = c - 1
+        while (x >= 0 && board[r * M3_SIZE + x]?.colorIndex == col) { hCount++; x-- }
+        x = c + 1
+        while (x < M3_SIZE && board[r * M3_SIZE + x]?.colorIndex == col) { hCount++; x++ }
+        if (hCount >= 3) return true
+
+        var vCount = 1
+        var y = r - 1
+        while (y >= 0 && board[y * M3_SIZE + c]?.colorIndex == col) { vCount++; y-- }
+        y = r + 1
+        while (y < M3_SIZE && board[y * M3_SIZE + c]?.colorIndex == col) { vCount++; y++ }
+        return vCount >= 3
+    }
+

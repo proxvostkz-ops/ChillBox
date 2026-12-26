@@ -57,11 +57,9 @@ fun HexaGameHost(
         }
     }
 
-    BackHandler(enabled = true) {
+    BackHandler(enabled = duelSeed != null || state.screen != HexSubScreen.GAME) {
         if (duelSeed != null) {
             onExitToHub()
-        } else if (state.screen == HexSubScreen.GAME) {
-            vm.returnToMenu()
         } else {
             vm.saveBeforeExit()
             onExitToHub()

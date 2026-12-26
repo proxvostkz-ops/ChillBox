@@ -7,6 +7,8 @@ import androidx.compose.animation.core.FloatExponentialDecaySpec
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -23,6 +25,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -54,19 +57,26 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
-import com.chill.box.core.CuteAmbientEffectsOverlay
+import com.chill.box.core.TactileBackground
 import com.chill.box.core.splitIconAndLabel
 import com.chill.box.core.VictoryConfettiOverlay
 import com.chill.box.core.ChillVectorIcon
 import com.chill.box.core.ChillIconType
+import com.chill.box.core.CampaignDialogHost
+import com.chill.box.core.GameDeadlockDialog
+import com.chill.box.core.GameBackMenuDialog
+import androidx.activity.compose.BackHandler
+import com.chill.box.core.CampaignTrack
 import com.chill.box.core.MascotDialogTitle
 import com.chill.box.core.MascotPose
-import com.chill.box.core.DEADLOCK_TITLE
-import com.chill.box.core.DEADLOCK_MESSAGE
 import com.chill.box.core.GameTutorialDialog
+import com.chill.box.core.DuelPhase
+import com.chill.box.core.GameFoxy
 import com.chill.box.core.HubGame
 import com.chill.box.core.HubSettingsViewModel
 import com.chill.box.core.LocalAppPalette
+import com.chill.box.core.LocalOpenStarPanel
+import com.chill.box.core.openStarPanelOnClick
 import com.chill.box.core.SharedAboutDialog
 import com.chill.box.core.SharedHudPill
 import com.chill.box.core.StudioStatusText
@@ -74,12 +84,13 @@ import com.chill.box.core.StudioBoosterSpec
 import com.chill.box.core.StudioBoosterDock
 import com.chill.box.core.SharedSettingsDialog
 import com.chill.box.core.TactilePrimaryButton
-import com.chill.box.core.TactileSecondaryButton
 import com.chill.box.core.Volumetric3DSurface
 import com.chill.box.core.brightenForCap
 import com.chill.box.core.darkenForLip
 import com.chill.box.core.DuelOpponentHudBar
 import com.chill.box.core.TabletDialogModifier
+import com.chill.box.core.rememberDialogMaxWidth
+import com.chill.box.core.rememberSafeDialogPadding
 import com.chill.box.core.tr
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -102,9 +113,23 @@ fun HexGameScreen(
     val palette = LocalAppPalette.current
     var showSettings by rememberSaveable { mutableStateOf(false) }
     var showAbout by rememberSaveable { mutableStateOf(false) }
-    var showLeaderboard by rememberSaveable { mutableStateOf(false) }
     var showLevelPicker by rememberSaveable { mutableStateOf(false) }
     var showTutorial by rememberSaveable { mutableStateOf(hubVm.shouldShowTutorial(HubGame.HEXA_SORT)) }
+    var showBackMenu by rememberSaveable { mutableStateOf(false) }
+
+    BackHandler(enabled = !isDuel) {
+        when {
+            showSettings -> showSettings = false
+            showAbout -> showAbout = false
+            showTutorial -> showTutorial = false
+            showLevelPicker -> showLevelPicker = false
+            showBackMenu -> showBackMenu = false
+            !state.isGameOver && !state.isLevelCompleted && state.campaignDialog == null -> {
+                showBackMenu = true
+            }
+            else -> vm.returnToMenu()
+        }
+    }
 
     // Persist angle across orientation changes without triggering 120Hz root recompositions
     var savedAngleDeg by rememberSaveable { mutableStateOf(0f) }
@@ -171,13 +196,7 @@ fun HexGameScreen(
         }
     }
 
-    LaunchedEffect(state.showLeaderboardAfterSave) {
-        if (state.showLeaderboardAfterSave) {
-            showLeaderboard = true
-            vm.consumeShowLeaderboardAfterSave()
-        }
-    }
-
+    TactileBackground {
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val density = LocalDensity.current
         val layoutDirection = LocalLayoutDirection.current
@@ -205,7 +224,6 @@ fun HexGameScreen(
             onHammerCell = vm::applyHammer,
             onMoveBoardStack = vm::applyMoveBooster
         )
-        CuteAmbientEffectsOverlay(palette = palette)
 
         val progressTitle = if (state.mode == HexGameMode.CLASSIC) {
             "${state.levelNumber}/${LevelRepository.TOTAL_LEVELS} • ${state.score}/${state.targetScore}"
@@ -248,7 +266,7 @@ fun HexGameScreen(
                     ) {
                         HudIconButton(label = "🏠", buttonSize = 38.dp, onClick = { if (isDuel) onExitDuel() else vm.returnToMenu() })
                         Text(
-                            text = "$progressTitle • ⭐${state.coins}",
+                            text = progressTitle,
                             color = palette.textPrimary,
                             fontWeight = FontWeight.ExtraBold,
                             fontSize = 13.sp,
@@ -259,6 +277,14 @@ fun HexGameScreen(
                                 .padding(horizontal = 6.dp)
                                 .let { if (onOpenLevelPicker != null) it.clickable(onClick = onOpenLevelPicker) else it },
                             textAlign = TextAlign.Center
+                        )
+                        Text(
+                            text = "⭐${state.coins}",
+                            color = palette.textPrimary,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            modifier = Modifier.openStarPanelOnClick().padding(horizontal = 3.dp, vertical = 8.dp)
                         )
                         HudIconButton(label = "⚙️", buttonSize = 38.dp, onClick = { showSettings = true })
                     }
@@ -279,23 +305,30 @@ fun HexGameScreen(
                 } else {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        HudIconButton(label = "🏠", onClick = { if (isDuel) onExitDuel() else vm.returnToMenu() })
-                        SharedHudPill {
+                        HudIconButton(label = "🏠", buttonSize = 42.dp, onClick = { if (isDuel) onExitDuel() else vm.returnToMenu() })
+                        SharedHudPill(
+                            modifier = Modifier.weight(1f),
+                            compact = true,
+                            onClick = LocalOpenStarPanel.current
+                        ) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                ChillVectorIcon(type = ChillIconType.STAR, size = 17.dp)
-                                Spacer(modifier = Modifier.width(5.dp))
+                                ChillVectorIcon(type = ChillIconType.STAR, size = 15.dp)
+                                Spacer(modifier = Modifier.width(4.dp))
                                 Text(
                                     text = "${state.coins}",
                                     color = palette.textPrimary,
                                     fontWeight = FontWeight.ExtraBold,
-                                    fontSize = 16.sp
+                                    fontSize = 14.sp,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
-                        HudIconButton(label = "⚙️", onClick = { showSettings = true })
+                        HudIconButton(label = "⚙️", buttonSize = 42.dp, onClick = { showSettings = true })
                     }
 
                     Spacer(modifier = Modifier.height(8.dp))
@@ -352,63 +385,75 @@ fun HexGameScreen(
         } else {
             // --- PORTRAIT LAYOUT (PHONE & TABLET PORTRAIT) ---
             val maxBarWidth = if (isTablet) 640.dp else 560.dp
+            val isNarrowPortrait = !isTablet && maxWidth < 400.dp
+            val topBtnSize = if (isNarrowPortrait) 42.dp else 46.dp
+            val topGap = if (isNarrowPortrait) 5.dp else 8.dp
+            val hudFontSize = when {
+                isTablet -> 17.sp
+                isNarrowPortrait -> if (palette.isRetro) 11.sp else 13.sp
+                else -> if (palette.isRetro) 13.sp else 15.sp
+            }
 
-            // Top HUD
+            // Top HUD (adaptive for 320–360dp narrow phones up to tablets — icon buttons NEVER shrink!)
             Column(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .safeDrawingPadding()
                     .widthIn(max = maxBarWidth)
                     .fillMaxWidth()
-                    .padding(horizontal = if (isTablet) 20.dp else 14.dp, vertical = 10.dp),
+                    .padding(horizontal = if (isTablet) 20.dp else if (isNarrowPortrait) 10.dp else 14.dp, vertical = 10.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(topGap),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        HudIconButton(
-                            label = "🏠",
-                            onClick = { if (isDuel) onExitDuel() else vm.returnToMenu() }
-                        )
-                        SharedHudPill {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                ChillVectorIcon(type = ChillIconType.STAR, size = 17.dp)
-                                Spacer(modifier = Modifier.width(5.dp))
-                                Text(
-                                    text = "${state.coins}",
-                                    color = palette.textPrimary,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    fontSize = if (isTablet) 17.sp else 16.sp
-                                )
-                            }
+                    HudIconButton(
+                        label = "🏠",
+                        buttonSize = topBtnSize,
+                        onClick = { if (isDuel) onExitDuel() else vm.returnToMenu() }
+                    )
+                    SharedHudPill(compact = isNarrowPortrait, onClick = LocalOpenStarPanel.current) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            ChillVectorIcon(type = ChillIconType.STAR, size = if (isNarrowPortrait) 14.dp else 16.dp)
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = "${state.coins}",
+                                color = palette.textPrimary,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = hudFontSize,
+                                maxLines = 1,
+                                softWrap = false
+                            )
                         }
                     }
 
                     SharedHudPill(
+                        modifier = Modifier.weight(1f),
+                        compact = isNarrowPortrait,
                         onClick = onOpenLevelPicker
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             if (state.mode == HexGameMode.INFINITY) {
-                                ChillVectorIcon(type = ChillIconType.INFINITY, size = 18.dp)
-                                Spacer(modifier = Modifier.width(6.dp))
+                                ChillVectorIcon(type = ChillIconType.INFINITY, size = if (isNarrowPortrait) 15.dp else 18.dp)
+                                Spacer(modifier = Modifier.width(5.dp))
                             }
                             Text(
                                 text = if (state.mode == HexGameMode.INFINITY) "${state.infinityScore}" else progressTitle,
                                 color = palette.textPrimary,
                                 fontWeight = FontWeight.ExtraBold,
-                                fontSize = if (isTablet) 17.sp else 16.sp
+                                fontSize = hudFontSize,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
 
                     HudIconButton(
                         label = "⚙️",
+                        buttonSize = topBtnSize,
                         onClick = { showSettings = true }
                     )
                 }
@@ -450,18 +495,20 @@ fun HexGameScreen(
             )
         }
 
+        if (hubSettings.isMascotWidgetVisible && !showSettings && !showAbout && !showTutorial &&
+            (!isDuel || duelState.phase == DuelPhase.PLAYING) &&
+            !showLevelPicker &&
+            !state.isLevelCompleted && !state.isGameOver
+        ) {
+            GameFoxy(hubVm, HubGame.HEXA_SORT)
+        }
+
         // 4. Settings, About, Leaderboard dialogs
         if (showSettings) {
             SharedSettingsDialog(
                 settings = hubSettings,
                 maxSupportedRefreshHz = maxSupportedRefreshHz,
                 showRestartButton = true,
-                extraActionTitle = tr("🏆 Таблица рекордов", "🏆 Leaderboard"),
-                extraActionSubtitle = tr("Лучшие результаты в «Гекса-стопки • Классика»", "Top scores in Hexa Stacks Classic"),
-                onExtraAction = {
-                    showSettings = false
-                    showLeaderboard = true
-                },
                 onSoundChange = hubVm::setSoundEnabled,
                     onMusicChange = hubVm::setMusicEnabled,
                     musicTrackLabel = musicInfo.shortLabel,
@@ -495,30 +542,34 @@ fun HexGameScreen(
             SharedAboutDialog(onDismiss = { showAbout = false })
         }
 
-        if (showLeaderboard) {
-            ClassicLeaderboardDialog(
-                records = state.classicRecords,
-                highlightedRecordId = state.highlightedRecordId,
-                onDismiss = { showLeaderboard = false }
-            )
-        }
-
         // 5. 200-Level selector dialog with 4 chapter tabs (1–50, 51–100, 101–150, 151–200)
         if (showLevelPicker) {
-            val gridColumns = if (isTablet) 10 else 5
-            val gridHeight = (maxHeight * 0.42f).coerceIn(120.dp, if (isTablet) 275.dp else 280.dp)
-            var selectedTier by rememberSaveable(state.levelNumber) {
-                mutableStateOf(((state.levelNumber - 1) / 50).coerceIn(0, 3))
+            val gridColumns = if (isTablet || isLandscapeSplit) 10 else 5
+            val gridHeight = (maxHeight * 0.42f).coerceIn(120.dp, if (isTablet || isLandscapeSplit) 260.dp else 280.dp)
+            val totalLevels = LevelRepository.TOTAL_LEVELS
+            val tierCount = ((totalLevels + 49) / 50).coerceAtLeast(1)
+            var selectedTier by rememberSaveable(state.levelNumber, tierCount) {
+                mutableStateOf(((state.levelNumber - 1) / 50).coerceIn(0, tierCount - 1))
             }
             val tierStart = selectedTier * 50 + 1
-            val tierLabels = listOf("1–50", "51–100", "101–150", "151–200")
+            val tierEnd = minOf(tierStart + 49, totalLevels)
+            val tierItemCount = (tierEnd - tierStart + 1).coerceAtLeast(0)
+            val tierLabels = List(tierCount) { idx ->
+                val s = idx * 50 + 1
+                val e = minOf((idx + 1) * 50, totalLevels)
+                "$s–$e"
+            }
 
+            val pickerPad = rememberSafeDialogPadding()
+            val pickerMaxW = rememberDialogMaxWidth(widePrefer = true)
             AlertDialog(
                 onDismissRequest = { showLevelPicker = false },
                 properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
                 modifier = Modifier
-                    .let { if (isTablet) it.widthIn(max = 660.dp).padding(horizontal = 24.dp) else it }
-                    .let { if (palette.isHighContrast) it.border(2.5.dp, palette.border, palette.shape(28.dp)) else it },
+                    .padding(pickerPad)
+                    .widthIn(max = pickerMaxW)
+                    .fillMaxWidth()
+                    .border(palette.frameBorderDp(2.2.dp), palette.border, palette.shape(28.dp)),
                 containerColor = palette.surface,
                 titleContentColor = palette.textPrimary,
                 textContentColor = palette.textPrimary,
@@ -535,14 +586,17 @@ fun HexGameScreen(
                 },
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        val scrollTiers = tierCount > 4
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .let { if (scrollTiers) it.horizontalScroll(rememberScrollState()) else it },
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             tierLabels.forEachIndexed { idx, label ->
                                 val active = idx == selectedTier
                                 Volumetric3DSurface(
-                                    modifier = Modifier.weight(1f),
+                                    modifier = if (scrollTiers) Modifier.widthIn(min = 74.dp) else Modifier.weight(1f),
                                     faceTop = if (active) brightenForCap(palette.accentSage, 0.16f) else palette.surfaceTop,
                                     faceBottom = if (active) darkenForLip(palette.accentSage, 0.06f) else palette.surfaceAlt,
                                     lipColor = if (active) palette.accentSageLip else palette.surfaceLip,
@@ -579,7 +633,7 @@ fun HexGameScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            items(50) { index ->
+                            items(tierItemCount) { index ->
                                 val lvl = tierStart + index
                                 val unlocked = lvl <= state.maxUnlockedLevel
                                 val isCurrent = lvl == state.levelNumber
@@ -636,8 +690,11 @@ fun HexGameScreen(
 
         // 6. Celebration confetti + Level complete dialog (Classic mode)
         VictoryConfettiOverlay(active = state.isLevelCompleted)
-        if (state.isLevelCompleted && state.pendingRecordPrompt == null && !isDuel) {
-            val isFinalLevel = state.levelNumber >= LevelRepository.TOTAL_LEVELS
+        if (state.isLevelCompleted && state.campaignDialog == null && !isDuel) {
+            val plannedNext = state.nextCampaignLevel
+            val hasPendingCampaign = state.pendingCampaignEvent != null
+            val isFinalLevel = !hasPendingCampaign && plannedNext == null && state.levelNumber >= LevelRepository.TOTAL_LEVELS
+            val nextLabelNum = plannedNext ?: (state.levelNumber + 1).coerceAtMost(LevelRepository.TOTAL_LEVELS)
             AlertDialog(
                 onDismissRequest = {},
                 properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
@@ -660,10 +717,13 @@ fun HexGameScreen(
                     } else {
                         tr("Лови ещё один бустер!", "Catch! One extra booster!")
                     }
-                    val bodyText = if (isFinalLevel) {
-                        tr("Счёт за серию — ${state.classicTotalScore}! Запишем результат в таблицу рекордов?", "Your run scored ${state.classicTotalScore} points! Shall we put it on the leaderboard?")
-                    } else {
-                        tr("За поле — ${state.score}. За серию — ${state.classicTotalScore}.\n$rewardLine\nВпереди «${LevelRepository.getLevelName(state.levelNumber + 1)}».", "Board • ${state.score}   Run • ${state.classicTotalScore}\n$rewardLine\nUp next, “${LevelRepository.getLevelName(state.levelNumber + 1)}”.")
+                    val bodyText = when {
+                        hasPendingCampaign -> tr(
+                            "За поле — ${state.score}. За серию — ${state.classicTotalScore}.\n$rewardLine",
+                            "Board • ${state.score}   Run • ${state.classicTotalScore}\n$rewardLine"
+                        )
+                        isFinalLevel -> tr("Счёт за серию — ${state.classicTotalScore}! Отличная игра!", "Your run scored ${state.classicTotalScore} points! Great job!")
+                        else -> tr("За поле — ${state.score}. За серию — ${state.classicTotalScore}.\n$rewardLine\nВпереди «${LevelRepository.getLevelName(nextLabelNum)}».", "Board • ${state.score}   Run • ${state.classicTotalScore}\n$rewardLine\nUp next, “${LevelRepository.getLevelName(nextLabelNum)}”.")
                     }
                     Text(
                         text = bodyText,
@@ -672,8 +732,13 @@ fun HexGameScreen(
                     )
                 },
                 confirmButton = {
+                    val btnLabel = when {
+                        hasPendingCampaign -> tr("Далее →", "Continue →")
+                        isFinalLevel -> tr("С 1-го поля", "Replay #1")
+                        else -> tr("Поле $nextLabelNum", "Board $nextLabelNum")
+                    }
                     TactilePrimaryButton(
-                        text = if (isFinalLevel) tr("Записать рекорд", "Save Score") else tr("Поле ${state.levelNumber + 1}", "Board ${state.levelNumber + 1}"),
+                        text = btnLabel,
                         onClick = vm::nextClassicLevel,
                         modifier = Modifier.widthIn(min = 156.dp)
                     )
@@ -681,77 +746,66 @@ fun HexGameScreen(
             )
         }
 
-        // 7. Board full / Game Over dialog
-        if (state.isGameOver && state.pendingRecordPrompt == null && !isDuel) {
-            val canHammer = state.hammerCount > 0 || state.coins >= LevelRepository.BOOSTER_PRICE
-            val qualifiesClassic = state.mode == HexGameMode.CLASSIC &&
-                vm.calculateClassicRank(state.classicTotalScore) != null
+        if (!isDuel && state.mode == HexGameMode.CLASSIC) {
+            val hubStars by hubVm.stars.collectAsState()
+            val bonusAvailable by hubVm.dailyBonusAvailable.collectAsState()
+            val bonusReward = remember(bonusAvailable) { hubVm.dailyBonusRewardStars() }
+            val hasUpdate = remember(state.levelNumber) {
+                hubVm.prefsReadOnlyUpdateCheck(LevelRepository.TOTAL_LEVELS)
+            }
+            CampaignDialogHost(
+                event = state.campaignDialog,
+                track = CampaignTrack.HEXA_CLASSIC,
+                currentStars = hubStars,
+                dailyBonusAvailable = bonusAvailable,
+                dailyBonusReward = bonusReward,
+                hasUpdateAvailable = hasUpdate,
+                onClaimDailyBonus = {
+                    hubVm.claimDailyBonus()
+                    vm.declineCampaignSkip()
+                },
+                onAcceptSkip = vm::acceptCampaignSkip,
+                onDeclineSkip = vm::declineCampaignSkip,
+                onStartSkippedCleanup = vm::startSkippedCleanupLevel,
+                onSkipSkippedQueue = vm::skipSkippedQueue,
+                onAcceptNewLevels = vm::acceptNewLevels,
+                onReplayFromStart = vm::replayCampaignFromStart,
+                onBackToMenu = vm::returnToMenu
+            )
+        }
 
-            AlertDialog(
-                onDismissRequest = {},
-                properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
-                modifier = TabletDialogModifier(),
-                containerColor = palette.surface,
-                titleContentColor = palette.textPrimary,
-                textContentColor = palette.textPrimary,
-                shape = palette.shape(28.dp),
-                title = {
-                    MascotDialogTitle(
-                        pose = MascotPose.TRY_AGAIN,
-                        title = if (canHammer) tr("Ни одной свободной клетки!", "Every spot’s taken!") else DEADLOCK_TITLE,
-                        subtitle = tr("Подумаем вместе?", "Let’s think this through."),
-                        mascotSize = 76.dp
-                    )
+        // 7. Board full / Game Over dialog (3 uniform equal-sized buttons)
+        if (state.isGameOver && state.campaignDialog == null && !isDuel) {
+            val scoreLine = if (state.mode == HexGameMode.INFINITY) {
+                tr("Счёт — ${state.infinityScore}. Рекорд — ${state.infinityBestScore}.", "Score • ${state.infinityScore}   Best • ${state.infinityBestScore}")
+            } else {
+                tr("За серию — ${state.classicTotalScore}. Поле ${state.levelNumber}.", "Run • ${state.classicTotalScore}   Board • ${state.levelNumber}")
+            }
+            GameDeadlockDialog(
+                title = tr("Ни одной свободной клетки!", "Every spot’s taken!"),
+                subtitle = tr("Подумаем вместе?", "Let’s think this through."),
+                message = tr(
+                    "$scoreLine\nМожно вернуться на поле и выбрать бустер, начать заново или выйти из игры.",
+                    "$scoreLine\nReturn to the board to pick a booster, start fresh, or exit the game."
+                ),
+                onUseBooster = vm::dismissGameOverForBooster,
+                onRestart = vm::restartCurrent,
+                onExitGame = { vm.returnToMenu() }
+            )
+        }
+
+        if (showBackMenu && !isDuel) {
+            GameBackMenuDialog(
+                gameTitle = tr("Гекса-стопки", "Hexa Stacks"),
+                onRestart = {
+                    showBackMenu = false
+                    vm.restartCurrent()
                 },
-                text = {
-                    val overText = if (!canHammer) {
-                        val scoreLine = if (state.mode == HexGameMode.INFINITY) {
-                            tr("Твой счёт — ${state.infinityScore}. Рекорд — ${state.infinityBestScore}.", "Score • ${state.infinityScore}   Best • ${state.infinityBestScore}")
-                        } else {
-                            tr("Счёт серии — ${state.classicTotalScore}. Поле ${state.levelNumber}.", "Run • ${state.classicTotalScore}   Board • ${state.levelNumber}")
-                        }
-                        "$DEADLOCK_MESSAGE\n\n$scoreLine"
-                    } else if (state.mode == HexGameMode.INFINITY) {
-                        tr("Счёт — ${state.infinityScore}. Рекорд — ${state.infinityBestScore}.\nРазобьём стопку молотком или начнём заново?", "Score • ${state.infinityScore}   Best • ${state.infinityBestScore}\nSmash a stack with the hammer or start fresh?")
-                    } else {
-                        tr("За серию — ${state.classicTotalScore}. Поле ${state.levelNumber}.\nМолотком можно освободить клетку. Попробуем или завершим серию?", "Run • ${state.classicTotalScore}   Board • ${state.levelNumber}\nThe hammer can free up a spot. Give it a swing or end this run?")
-                    }
-                    Text(
-                        text = overText,
-                        fontSize = 16.sp,
-                        lineHeight = 22.sp
-                    )
+                onExitGame = {
+                    showBackMenu = false
+                    vm.returnToMenu()
                 },
-                confirmButton = {
-                    if (canHammer) {
-                        TactilePrimaryButton(
-                            text = tr("🔨 Молоток", "🔨 Hammer"),
-                            onClick = vm::activateHammerFromGameOver,
-                            modifier = Modifier.widthIn(min = 136.dp)
-                        )
-                    } else {
-                        TactilePrimaryButton(
-                            text = if (qualifiesClassic) tr("В рекорды", "Save Score") else tr("Новая игра", "New Game"),
-                            onClick = vm::restartCurrent,
-                            modifier = Modifier.widthIn(min = 140.dp)
-                        )
-                    }
-                },
-                dismissButton = {
-                    if (canHammer) {
-                        TactileSecondaryButton(
-                            text = if (qualifiesClassic) tr("В рекорды", "Save Score") else tr("Заново", "Restart"),
-                            compact = true,
-                            onClick = vm::restartCurrent
-                        )
-                    } else {
-                        TactileSecondaryButton(
-                            text = tr("В меню", "Menu"),
-                            compact = true,
-                            onClick = { if (isDuel) onExitDuel() else vm.returnToMenu() }
-                        )
-                    }
-                }
+                onDismiss = { showBackMenu = false }
             )
         }
 
@@ -766,16 +820,7 @@ fun HexGameScreen(
             )
         }
 
-        // 8. Classic Leaderboard Name Entry dialog
-        val recordPrompt = state.pendingRecordPrompt
-        if (recordPrompt != null) {
-            EnterRecordNameDialog(
-                prompt = recordPrompt,
-                initialName = state.lastPlayerName,
-                onSave = vm::submitClassicRecordName,
-                onSkip = vm::dismissClassicRecordPrompt
-            )
-        }
+    }
     }
 }
 
@@ -891,7 +936,7 @@ private fun BoosterBar(
         boosters = listOf(
             StudioBoosterSpec(
                 icon = ChillIconType.HAMMER,
-                title = tr("Сброс", "Clear"),
+                title = tr("Убрать стопку", "Clear stack"),
                 count = hammerCount,
                 price = LevelRepository.BOOSTER_PRICE,
                 active = activeBooster == BoosterType.HAMMER,
@@ -899,7 +944,7 @@ private fun BoosterBar(
             ),
             StudioBoosterSpec(
                 icon = ChillIconType.MOVE_STACK,
-                title = tr("Перенос", "Move"),
+                title = tr("Перенос стопки", "Move stack"),
                 count = moveCount,
                 price = LevelRepository.BOOSTER_PRICE,
                 active = activeBooster == BoosterType.MOVE,
@@ -907,7 +952,7 @@ private fun BoosterBar(
             ),
             StudioBoosterSpec(
                 icon = ChillIconType.REFRESH_TRAY,
-                title = tr("Новые", "Refresh"),
+                title = tr("Новые стопки", "New stacks"),
                 count = refreshCount,
                 price = LevelRepository.BOOSTER_PRICE,
                 active = false,
@@ -925,7 +970,7 @@ private fun HudIconButton(label: String, buttonSize: androidx.compose.ui.unit.Dp
     val palette = LocalAppPalette.current
     val (iconType, _) = remember(label) { splitIconAndLabel(label) }
     Volumetric3DSurface(
-        modifier = Modifier.size(buttonSize),
+        modifier = Modifier.requiredSize(buttonSize),
         faceTop = palette.surfaceTop,
         faceBottom = palette.surface,
         lipColor = palette.surfaceLip,
@@ -951,7 +996,7 @@ private fun RotateButton(label: String, buttonSize: androidx.compose.ui.unit.Dp 
     val palette = LocalAppPalette.current
     val (iconType, _) = remember(label) { splitIconAndLabel(label) }
     Volumetric3DSurface(
-        modifier = Modifier.size(buttonSize),
+        modifier = Modifier.requiredSize(buttonSize),
         faceTop = palette.surfaceTop,
         faceBottom = palette.surface,
         lipColor = palette.surfaceLip,

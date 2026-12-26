@@ -103,7 +103,8 @@ internal fun DrawScope.enamelBlock(
 }
 
 internal fun DrawScope.enamelMarble(
-    at: Offset, r: Float, t: TileVisualStyle, p: AppPalette, opacity: Float, ground: Boolean
+    at: Offset, r: Float, t: TileVisualStyle, p: AppPalette, opacity: Float, ground: Boolean,
+    softSpecular: Boolean = false
 ) {
     if (r <= 0f) return
     val m = finishes.get(t)
@@ -116,7 +117,12 @@ internal fun DrawScope.enamelMarble(
         }
         drawCircle(m.sphere, 100f, Offset.Zero, opacity)
         drawCircle(m.bounce, 98f, Offset.Zero, opacity)
-        if (r > 4f) {
+        if (softSpecular && r > 4f) {
+            drawOval(reflection, Offset(-64f, -80f), Size(103f, 50f), alpha = opacity * .48f)
+            drawOval(Color.White, Offset(-52f, -62f), Size(27f, 12f), alpha = opacity * .70f)
+            drawArc(t.rim, 25f, 84f, false, Offset(-82f, -82f), Size(164f, 164f),
+                alpha = opacity * .59f, style = Stroke(4f, cap = StrokeCap.Round))
+        } else if (r > 4f) {
             drawOval(reflection, Offset(-65f, -87f), Size(126f, 69f), alpha = opacity * .81f)
             drawOval(Color.White, Offset(-52f, -67f), Size(41f, 22f), alpha = opacity * .92f)
             drawCircle(Color.White, 7f, Offset(5f, -56f), alpha = opacity * .86f)

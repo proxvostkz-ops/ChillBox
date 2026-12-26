@@ -18,6 +18,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import kotlin.math.PI
@@ -50,20 +51,14 @@ fun VictoryConfettiOverlay(
     val palette = LocalAppPalette.current
     if (!active || !palette.areEffectsEnabled || palette.isHighContrast) return
 
-    val confettiColors = remember {
-        listOf(
-            Color(0xFFFFD60A),
-            Color(0xFF5AC972),
-            Color(0xFFFF66A8),
-            Color(0xFF3CA3FF),
-            Color(0xFFFF8A38),
-            Color(0xFFB86BFF),
-            Color(0xFF2AE0D8)
-        )
+    val confettiColors = remember(palette) {
+        val tint = if (palette.isDarkSurface) 0.30f else 0.46f
+        listOf(palette.accentSage, palette.accentBlue, palette.accentRose, Color(0xFFF6BD57))
+            .map { lerp(it, palette.surfaceHighlight, tint) }
     }
 
     val count = palette.powerProfile.confetti
-    val pieces = remember(active, count) {
+    val pieces = remember(active, count, confettiColors) {
         val rng = Random(System.nanoTime())
         List(count) { idx ->
             val fromLeft = idx % 2 == 0
@@ -94,7 +89,6 @@ fun VictoryConfettiOverlay(
                 vsync
             }
             if (t >= endNs) break
-            kotlinx.coroutines.delay(25L)
         }
     }
 
@@ -115,7 +109,7 @@ fun VictoryConfettiOverlay(
             val x = p.startXFrac * w + p.vx * elapsedSec * 0.55f + sway
             val y = p.startYFrac * h + p.vy * elapsedSec * density * 0.58f + 70f * elapsedSec * elapsedSec * density
             if (y > h + 30f || y < -60f) continue
-            val col = p.color.copy(alpha = fadeAlpha * 0.94f)
+            val col = p.color.copy(alpha = fadeAlpha * 0.84f)
             if (p.isStar) {
                 drawCuteSparkle(
                     center = Offset(x, y),
@@ -131,7 +125,7 @@ fun VictoryConfettiOverlay(
                         color = col,
                         topLeft = Offset(x - pw / 2f, y - ph / 2f),
                         size = Size(pw, ph),
-                        cornerRadius = if (palette.isRetro) CornerRadius.Zero else CornerRadius(pw * 0.3f, pw * 0.3f)
+                        cornerRadius = if (palette.isCartoon) CornerRadius(pw * 0.26f) else CornerRadius.Zero
                     )
                 }
             }

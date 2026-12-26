@@ -88,6 +88,53 @@ private fun easeOutBack(t: Float): Float {
  * Returns true only if [touch] lands directly on one of the board's hex cells
  * (including the 3D height of any stack standing on that cell).
  */
+private fun findTopmostStackAt(
+    touch: Offset,
+    board: Map<HexCoord, HexCell>,
+    layout: BoardLayout,
+    tileStepPx: Float
+): HexCoord? {
+    val hexR = layout.radius
+    val maxRise = hexR * 1.32f
+    val capRadius = hexR * 0.94f
+    val colHalfW = HexMath.rotatedHexHalfWidth(hexR * 0.92f, layout.rotationRad)
+    val basePadY = hexR * 0.18f
+
+    // Reverse painter's order (front-to-back: largest base.y first) so foreground tall stacks
+    // ALWAYS beat cells sitting behind them at any rotation angle!
+    val occupiedFrontToBack = board.values
+        .filter { it.stack.isNotEmpty() }
+        .map { it to HexMath.axialToScreen(it.coord, layout) }
+        .sortedByDescending { it.second.y }
+
+    // Pass 1: exact rendered 2.5D prism hit (top rotated hex cap + vertical extruded column body)
+    for ((cell, base) in occupiedFrontToBack) {
+        val (effectiveStep, thickness) = HexMath.stackStepAndThickness(cell.stack.size, tileStepPx, maxRise)
+        val topCapY = base.y - thickness - cell.stack.lastIndex * effectiveStep
+        if (HexMath.isPointInHex(touch.x, touch.y, base.x, topCapY, capRadius, layout.rotationRad)) {
+            return cell.coord
+        }
+        if (abs(touch.x - base.x) <= colHalfW && touch.y in topCapY..(base.y + basePadY)) {
+            return cell.coord
+        }
+    }
+
+    // Pass 2: forgiving fallback strictly over occupied stacks (never steals taps into empty/locked cells)
+    var bestCoord: HexCoord? = null
+    var bestDist = hexR * 1.12f
+    for ((cell, base) in occupiedFrontToBack) {
+        val (effectiveStep, thickness) = HexMath.stackStepAndThickness(cell.stack.size, tileStepPx, maxRise)
+        val topCapY = base.y - thickness - cell.stack.lastIndex * effectiveStep
+        val clampedY = touch.y.coerceIn(topCapY, base.y)
+        val dist = hypot(touch.x - base.x, (touch.y - clampedY) / HexMath.ISO_Y)
+        if (dist < bestDist) {
+            bestDist = dist
+            bestCoord = cell.coord
+        }
+    }
+    return bestCoord
+}
+
 private fun isTouchOnBoard(
     touch: Offset,
     board: Map<HexCoord, HexCell>,
@@ -97,7 +144,7 @@ private fun isTouchOnBoard(
     val hexR = layout.radius
     val maxRise = hexR * 1.32f
     val hitRadius = hexR * 1.02f
-    val pedestalY = hexR * 0.22f
+    val pedestalY = hexR * 0.24f
 
     for (cell in board.values) {
         val base = HexMath.axialToScreen(cell.coord, layout)
@@ -107,9 +154,12 @@ private fun isTouchOnBoard(
         val stackRise = if (cell.stack.isEmpty()) {
             0f
         } else {
-            (cell.stack.lastIndex * tileStepPx).coerceAtMost(maxRise)
+            val (effectiveStep, thickness) = HexMath.stackStepAndThickness(cell.stack.size, tileStepPx, maxRise)
+            thickness + cell.stack.lastIndex * effectiveStep
         }
-        val clampedY = touch.y.coerceIn(base.y - stackRise, base.y + pedestalY)
+        val topY = base.y - stackRise
+        if (HexMath.isPointInHex(touch.x, touch.y, base.x, topY, hitRadius, layout.rotationRad)) return true
+        val clampedY = touch.y.coerceIn(topY, base.y + pedestalY)
         val dist = hypot(dx, (touch.y - clampedY) / HexMath.ISO_Y)
         if (dist <= hitRadius) return true
     }
@@ -228,6 +278,7 @@ fun HexBoardCanvas(
 
     // Zero-allocation reusable Path & vertex buffers for 90/120 Hz draw passes
     val backdrop = rememberBoardLayer(palette, leftInsetPx, topInsetPx, rightInsetPx, bottomInsetPx)
+    val pedestalLayer = rememberBoardLayer(palette, state.board, leftInsetPx, topInsetPx, rightInsetPx, bottomInsetPx)
     val geo = remember(state.board, leftInsetPx, topInsetPx, rightInsetPx, bottomInsetPx) { HexFrameGeometry() }
     val scratchVertices = remember { FloatArray(12) }
     val baseHexPath = remember { Path() }
@@ -236,9 +287,6 @@ fun HexBoardCanvas(
     val trayHexPath = remember { Path() }
     val trayShadowPath = remember { Path() }
     val fxHexPath = remember { Path() }
-    val bgVerticalBrush = remember(palette.bgTop, palette.bgMid, palette.bgBottom) {
-        Brush.verticalGradient(colors = listOf(palette.bgTop, palette.bgMid, palette.bgBottom))
-    }
 
     val studioTypeface = rememberStudioTypeface(palette.isRetro)
     val textPaint = remember(studioTypeface) {
@@ -257,7 +305,7 @@ fun HexBoardCanvas(
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     val cur = latestState
-                    if (cur.isGameOver || cur.isLevelCompleted || cur.pendingRecordPrompt != null) {
+                    if (cur.isGameOver || cur.isLevelCompleted) {
                         return@awaitEachGesture
                     }
 
@@ -286,13 +334,13 @@ fun HexBoardCanvas(
                     val hexR = layout.radius
                     val tileStepPx = (hexR * 0.145f).coerceIn(3.5f * this.density, 9.5f * this.density)
                     val touchOnBoard = isTouchOnBoard(down.position, cur.board, layout, tileStepPx)
-                    val boardCenter = metrics.boardCenter
+                    val boardCenter = layout.screenOrigin
                     val trayCenters = metrics.trayCenters
 
-                    // 1. Hammer mode: tap an occupied cell to destroy it, or drag on the board to rotate it
+                    // 1. Hammer mode: tap an occupied stack (front-to-back 3D silhouette) to smash it, or drag on the board to rotate it
                     if (cur.activeBooster == BoosterType.HAMMER && !cur.isAnimating) {
-                        if (!touchOnBoard) return@awaitEachGesture
-                        val hit = HexMath.findNearestHex(down.position, cur.board.keys, layout, 1.05f)
+                        val hit = findTopmostStackAt(down.position, cur.board, layout, tileStepPx)
+                        if (hit == null && !touchOnBoard) return@awaitEachGesture
                         var prevPos = down.position
                         var prevTimeMs = down.uptimeMillis
                         var smoothVel = 0f
@@ -340,7 +388,7 @@ fun HexBoardCanvas(
                     var startedSource: DragSource? = null
                     if (!cur.isAnimating) {
                         if (cur.activeBooster == BoosterType.MOVE) {
-                            val hit = HexMath.findNearestHex(down.position, cur.board.keys, layout, 1.05f)
+                            val hit = findTopmostStackAt(down.position, cur.board, layout, tileStepPx)
                             if (hit != null && cur.board[hit]?.stack?.isNotEmpty() == true) {
                                 startedSource = DragSource.FromBoard(hit)
                             }
@@ -524,10 +572,17 @@ fun HexBoardCanvas(
                                 maxRadiusPx = liveMetrics.maxHexRadiusPx,
                                 rotationDeg = rotationState.floatValue
                             )
-                            val candidate = HexMath.findNearestHex(lifted, liveState.board.keys, currentLayout, 1.12f)
-                            val valid = candidate != null &&
-                                liveState.board[candidate]?.let { !it.isLocked && it.stack.isEmpty() } == true
-                            hoveredCell = if (valid) candidate else null
+                            // Search ONLY empty open hexes so tall occupied neighbors never steal the drop target!
+                            val emptyOpenCoords = liveState.board.values
+                                .filter { !it.isLocked && it.stack.isEmpty() }
+                                .map { it.coord }
+                            val snapFactor = when {
+                                emptyOpenCoords.size <= 2 -> 2.35f
+                                emptyOpenCoords.size <= 5 -> 1.85f
+                                else -> 1.55f
+                            }
+                            hoveredCell = HexMath.findNearestHex(lifted, emptyOpenCoords, currentLayout, snapFactor)
+                                ?: HexMath.findNearestHex(change.position, emptyOpenCoords, currentLayout, snapFactor * 0.9f)
                         }
                     }
                 }
@@ -588,8 +643,7 @@ fun HexBoardCanvas(
             HexMath.writeCenteredHexPath(trayShadowPath, trayR * 0.95f, 0f, scratchVertices = scratchVertices)
         }
         cachedBoard(backdrop) {
-            // Calm pastel gradient + soft tabletop radial glow behind the board
-            drawRect(brush = bgVerticalBrush)
+            // Soft tabletop radial glow behind the hex board (TactileBackground draws the static wallpaper strictly underneath)
             if (!palette.isHighContrast) {
                 drawCircle(
                     brush = Brush.radialGradient(
@@ -627,21 +681,26 @@ fun HexBoardCanvas(
         }
         val sortedCells = geo.sorted
 
-        // 1. Base hexes and pedestals
-        for (cell in sortedCells) {
-            val center = HexMath.axialToScreen(cell.coord, layout)
-            drawBaseHexCached(
-                cell = cell,
-                center = center,
-                radius = hexR * 0.94f,
-                basePath = baseHexPath,
-                lockedPath = lockedHexPath,
-                isHovered = hoveredCell == cell.coord,
-                nowNanos = nowNanos,
-                palette = palette,
-                textPaint = textPaint
-            )
+        if (changed) pedestalLayer.invalidate()
+        fun DrawScope.pedestals() {
+            // 1. Base hexes and pedestals
+            for (cell in sortedCells) {
+                val center = HexMath.axialToScreen(cell.coord, layout)
+                drawBaseHexCached(
+                    cell = cell,
+                    center = center,
+                    radius = hexR * 0.94f,
+                    basePath = baseHexPath,
+                    lockedPath = lockedHexPath,
+                    isHovered = hoveredCell == cell.coord,
+                    nowNanos = nowNanos,
+                    palette = palette,
+                    textPaint = textPaint
+                )
+            }
         }
+        if (hoveredCell!=null || changed) pedestals()
+        else cachedBoard(pedestalLayer) { pedestals() }
 
         // 1b. Expanding pastel glow ring for newly unlocked cells
         for (up in state.unlockPulses) {
@@ -683,7 +742,8 @@ fun HexBoardCanvas(
                     topRunCount = cell.topRunCount,
                     highlightBorder = if (hammerHighlight) palette.hammerHighlight else null,
                     palette = palette,
-                    textPaint = textPaint
+                    textPaint = textPaint,
+                    lightAngleRad = rotRad
                 )
             } else {
                 drawHexStackCached(
@@ -702,12 +762,34 @@ fun HexBoardCanvas(
             }
         }
 
+        // 2b. High-visibility drop beacon drawn ABOVE tall stacks so a locked empty well is unmistakable
+        val targetHover = hoveredCell
+        if (targetHover != null && dragSource != null) {
+            val hCenter = HexMath.axialToScreen(targetHover, layout)
+            val pulse = 0.5f + 0.5f * sin((nowNanos / 1_000_000_000.0) * 9.0).toFloat()
+            HexMath.writeCenteredHexPath(fxHexPath, hexR * (0.90f + 0.04f * pulse), rotRad, scratchVertices = scratchVertices)
+            translate(hCenter.x, hCenter.y) {
+                drawPath(fxHexPath, color = palette.accentSage.copy(alpha = 0.24f + 0.14f * pulse))
+                drawPath(
+                    fxHexPath,
+                    color = palette.accentSage.copy(alpha = 0.88f + 0.12f * pulse),
+                    style = Stroke(width = (3.4f + 1.2f * pulse) * this.density)
+                )
+            }
+            drawCircle(
+                color = palette.accentSage,
+                radius = (4.2f + 1.4f * pulse) * this.density,
+                center = hCenter
+            )
+        }
+
         // 3. Clearing tiles animation
         for (fx in state.clearingTiles) {
             val rawT = ((nowNanos - fx.startTimeNanos) / fx.durationNanos.toFloat()).coerceIn(0f, 1f)
             val t = easeOutCubic(rawT)
             val base = HexMath.axialToScreen(fx.coord, layout)
-            val rise = (fx.stackIndex * tileStepPx).coerceAtMost(hexR * 1.32f)
+            val seatedThick = (tileStepPx * 1.15f).coerceAtLeast(3f)
+            val rise = seatedThick + (fx.stackIndex * tileStepPx).coerceAtMost(hexR * 1.32f)
             val y = base.y - rise - t * hexR * 1.45f
             val scale = (1f + 0.10f * sin(rawT * PI).toFloat()) * (1f - t * 0.46f)
             val alpha = (1f - t * t).coerceIn(0f, 1f)
@@ -752,8 +834,9 @@ fun HexBoardCanvas(
             val startBase = HexMath.axialToScreen(fx.from, layout)
             val endBase = HexMath.axialToScreen(fx.to, layout)
 
-            val startRise = (fx.fromIndex * tileStepPx).coerceAtMost(hexR * 1.32f)
-            val endRise = (fx.toIndex * tileStepPx).coerceAtMost(hexR * 1.32f)
+            val seatedThick = (tileStepPx * 1.15f).coerceAtLeast(3f)
+            val startRise = seatedThick + (fx.fromIndex * tileStepPx).coerceAtMost(hexR * 1.32f)
+            val endRise = seatedThick + (fx.toIndex * tileStepPx).coerceAtMost(hexR * 1.32f)
             val startPos = Offset(startBase.x, startBase.y - startRise)
             val endPos = Offset(endBase.x, endBase.y - endRise)
 
@@ -816,8 +899,8 @@ fun HexBoardCanvas(
             }
 
             if (popScale == 1f) {
-                translate(center.x, center.y + 10f) {
-                    if (!palette.isHighContrast) drawPath(trayShadowPath, color = palette.shadowColor.copy(alpha = if (palette.isDarkSurface) 0.36f else 0.15f))
+                translate(center.x, center.y + trayTileStep * 0.25f) {
+                    if (!palette.isHighContrast) drawPath(trayShadowPath, color = palette.shadowColor.copy(alpha = if (palette.isDarkSurface) 0.30f else 0.13f))
                 }
                 drawHexStackCached(
                     stack = stack,
@@ -834,7 +917,7 @@ fun HexBoardCanvas(
             } else {
                 val scaledR = trayR * popScale
                 HexMath.writeCenteredHexPath(fxHexPath, scaledR * 0.95f, 0f, scratchVertices = scratchVertices)
-                translate(center.x, center.y + 10f * popScale) {
+                translate(center.x, center.y + trayTileStep * 0.25f * popScale) {
                     if (!palette.isHighContrast) drawPath(fxHexPath, color = palette.shadowColor.copy(alpha = (if (palette.isDarkSurface) 0.36f else 0.15f) * popScale.coerceAtMost(1f)))
                 }
                 HexMath.writeCenteredHexPath(fxHexPath, scaledR, 0f, scratchVertices = scratchVertices)
@@ -890,7 +973,8 @@ fun HexBoardCanvas(
                 topRunCount = topCount,
                 highlightBorder = palette.dragHighlight.copy(alpha = 0.8f * (1f - t)),
                 palette = palette,
-                textPaint = textPaint
+                textPaint = textPaint,
+                lightAngleRad = curRot
             )
         }
 
@@ -930,7 +1014,8 @@ fun HexBoardCanvas(
                 topRunCount = topCount,
                 highlightBorder = palette.dragHighlight.copy(alpha = if (palette.isHighContrast) 1f else 0.82f),
                 palette = palette,
-                textPaint = textPaint
+                textPaint = textPaint,
+                lightAngleRad = curDragRot
             )
         }
     }
@@ -1013,21 +1098,15 @@ private fun DrawScope.drawHexStackCached(
     textPaint: Paint,
     lightAngleRad: Float = 0f
 ) {
-    val rawRise = (stack.lastIndex * tileStepPx).coerceAtLeast(0f)
-    val effectiveStep = if (rawRise > maxVisualRise && stack.lastIndex > 0) {
-        maxVisualRise / stack.lastIndex
-    } else {
-        tileStepPx
-    }
-    val thickness = (effectiveStep * 1.15f).coerceAtLeast(3f)
+    val (effectiveStep, thickness) = HexMath.stackStepAndThickness(stack.size, tileStepPx, maxVisualRise)
 
-    // Soft ambient occlusion ground shadow proportional to tower height
+    // Compact contact shadow directly under the seated stack base (never spills onto front neighbors)
     if (!palette.isHighContrast && !palette.isRetro) {
         val heightBoost = (stack.size / 12f).coerceIn(0.2f, 1f)
-        translate(baseCenter.x, baseCenter.y + thickness * (1.25f + heightBoost * 0.65f)) {
+        translate(baseCenter.x, baseCenter.y + thickness * 0.14f) {
             drawPath(
                 cachedPath,
-                color = palette.shadowColor.copy(alpha = (if (palette.isDarkSurface) 0.34f else 0.14f) * (0.7f + 0.5f * heightBoost))
+                color = palette.shadowColor.copy(alpha = (if (palette.isDarkSurface) 0.30f else 0.12f) * (0.7f + 0.4f * heightBoost))
             )
         }
     }
@@ -1039,8 +1118,9 @@ private fun DrawScope.drawHexStackCached(
         null
     }
 
+    // Bottom of tile idx=0 rests strictly ON baseCenter.y (never sunk into the cell pedestal)
     stack.forEachIndexed { idx, color ->
-        val tileCenter = Offset(baseCenter.x, baseCenter.y - idx * effectiveStep)
+        val tileCenter = Offset(baseCenter.x, baseCenter.y - thickness - idx * effectiveStep)
         drawSingleHexTileCached(
             center = tileCenter,
             cachedPath = cachedPath,
@@ -1055,7 +1135,7 @@ private fun DrawScope.drawHexStackCached(
 
     val topColor = stack.last()
     val topStyle = palette.tileStyle(topColor)
-    val topCenter = Offset(baseCenter.x, baseCenter.y - stack.lastIndex * effectiveStep)
+    val topCenter = Offset(baseCenter.x, baseCenter.y - thickness - stack.lastIndex * effectiveStep)
     textPaint.color = topStyle.textColor.toArgb()
     textPaint.textSize = radius * palette.tileNumberScale
     if (!palette.isHighContrast && topStyle.textColor == Color.White) {
@@ -1093,6 +1173,11 @@ private fun DrawScope.drawSingleHexTileCached(
             ), alpha = alpha)
         } else {
             drawPath(cachedPath, color = style.side.copy(alpha = alpha))
+        }
+        if (!palette.isHighContrast && thickness > 0f) {
+            // The lower rim stays within the existing extrusion and follows the rotated tile path.
+            drawPath(cachedPath, lerp(style.side, palette.comicInk, .36f),
+                alpha = alpha * .64f, style = Stroke((thickness * .19f).coerceIn(.7f, 1.7f)))
         }
     }
     translate(center.x, center.y) {
@@ -1145,8 +1230,8 @@ private fun DrawScope.drawSingleHexTileCached(
                 strokeWidth = (thickness * 0.26f).coerceIn(1.2f, 2.6f)
             )
         } else {
-            val topLight = lerp(style.top, style.rim, 0.83f)
-            val botTone = lerp(style.top, style.side, 0.44f)
+            val topLight = lerp(style.top, style.rim, 0.61f)
+            val botTone = lerp(style.top, style.side, 0.37f)
             drawPath(
                 cachedPath,
                 brush = Brush.verticalGradient(
@@ -1155,9 +1240,9 @@ private fun DrawScope.drawSingleHexTileCached(
                     endY = thickness * 3.5f
                 )
             )
-            val inset = .87f
+            val inset = .90f
             scale(inset, inset, Offset.Zero) {
-                drawPath(cachedPath, style.rim.copy(alpha = alpha * .62f),
+                drawPath(cachedPath, style.rim.copy(alpha = alpha * .49f),
                     style = Stroke((thickness * .22f).coerceAtLeast(1f)))
             }
             val gx = -thickness * (1.05f + 0.45f * cos(lightAngleRad))

@@ -1,6 +1,9 @@
 package com.chill.box.core
 
 import android.app.Application
+import com.chill.box.city.*
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import android.content.Context
 import androidx.lifecycle.AndroidViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -24,8 +27,11 @@ class HubSettingsViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun onAppForegrounded() {
+        refreshDailyBonusAvailability()
+        townStore.restore()
         musicPlayer.setEnabled(_settings.value.isMusicEnabled)
         musicPlayer.onForegrounded()
+        duelManager.onAppForegrounded()
     }
 
     fun onAppBackgrounded() {
@@ -33,6 +39,7 @@ class HubSettingsViewModel(app: Application) : AndroidViewModel(app) {
         soundEngine.stopAll()
         musicPlayer.onBackgrounded()
         duelManager.onAppBackgrounded()
+        if (townStore.access.unlocked) DriveSave.auto(getApplication())
     }
 
     private val defaultTabletMode: Boolean =
@@ -65,7 +72,15 @@ class HubSettingsViewModel(app: Application) : AndroidViewModel(app) {
                         ?: AppLanguage.RU.name
                 )
             }.getOrDefault(AppLanguage.RU),
-            playerName = settingsPrefs.getString("player_name", "") ?: "",
+            isGoogleRegistered = settingsPrefs.getBoolean("google_registered", false) || DriveSave.linked(app),
+            playerName = if (settingsPrefs.getBoolean("google_registered", false) || DriveSave.linked(app)) {
+                (settingsPrefs.getString("player_name", "") ?: "")
+                    .let { ProfanityFilter.sanitizeName(it, 16) }
+                    .takeIf { it.length >= 2 && !ProfanityFilter.containsProfanity(it) }
+                    .orEmpty()
+            } else {
+                ""
+            },
             isMascotWidgetVisible = settingsPrefs.getBoolean("mascot_widget_visible", true),
             mascotWidgetX = settingsPrefs.getFloat("mascot_widget_x", 0.96f).coerceIn(0f, 1f),
             mascotWidgetY = settingsPrefs.getFloat("mascot_widget_y", 0.90f).coerceIn(0f, 1f)
@@ -100,11 +115,22 @@ class HubSettingsViewModel(app: Application) : AndroidViewModel(app) {
     )
     val dailyBonusAvailable: StateFlow<Boolean> = _dailyBonusAvailable.asStateFlow()
 
+    fun refreshDailyBonusAvailability(): Boolean {
+        val available = settingsPrefs.getInt("daily_bonus_last_day", -1) != currentLocalDayKey()
+        _dailyBonusAvailable.value = available
+        return available
+    }
+
     fun currentDailyStreakDay(): Int = computeNextDailyStreak()
 
     fun dailyBonusRewardStars(): Int {
         val step = ((computeNextDailyStreak() - 1) % 5)
-        return 100 + step * 35 // 100, 135, 170, 205, 240 stars!
+        return StarEconomy.dailyGift(step + 1)
+    }
+
+    fun prefsReadOnlyUpdateCheck(currentTotalLevels: Int): Boolean {
+        val lastKnown = settingsPrefs.getInt("hexa_classic_last_known_total_levels", currentTotalLevels)
+        return currentTotalLevels > lastKnown
     }
 
     fun claimDailyBonus(): Int {
@@ -114,7 +140,7 @@ class HubSettingsViewModel(app: Application) : AndroidViewModel(app) {
             return 0
         }
         val nextStreak = computeNextDailyStreak()
-        val reward = 100 + ((nextStreak - 1) % 5) * 35
+        val reward = StarEconomy.dailyGift(nextStreak)
         settingsPrefs.edit()
             .putInt("daily_bonus_last_day", today)
             .putInt("daily_bonus_streak", nextStreak)
@@ -125,14 +151,68 @@ class HubSettingsViewModel(app: Application) : AndroidViewModel(app) {
         return reward
     }
 
-    fun addStars(amount: Int) {
+    private val storeRef = lazy { Store(getApplication()) }
+    val townStore: TownStore get() = storeRef.value
+    fun visitTown() {
+        settingsPrefs.edit().putBoolean("town_visited",true).apply()
+        townStore.restore()
+    }
+    private val _townName = MutableStateFlow(
+        settingsPrefs.getString("town_name", "ChillTown")
+            ?.let { ProfanityFilter.sanitizeName(it, 24) }
+            ?.takeIf { it.length >= 2 && !ProfanityFilter.containsProfanity(it) }
+            ?: "ChillTown"
+    )
+    val townName: StateFlow<String> = _townName.asStateFlow()
+
+    fun setTownName(raw: String): ProfanityFilter.NameValidationError {
+        val err = ProfanityFilter.validateCityName(raw)
+        if (err != ProfanityFilter.NameValidationError.NONE) return err
+        val clean = ProfanityFilter.sanitizeName(raw, 24)
+        settingsPrefs.edit().putString("town_name", clean).apply()
+        _townName.value = clean
+        DriveSave.townChanged(getApplication())
+        return ProfanityFilter.NameValidationError.NONE
+    }
+
+    fun readTown(): Town {
+        val raw = settingsPrefs.getString("town_v1",null)
+        return if (raw == null) Town() else TownCode.load(raw)
+    }
+    suspend fun commitTown(before: Town, next: Trade): Boolean {
+        if (!townStore.access.unlocked) return false
+        return withContext(Dispatchers.IO) {
+            synchronized(this@HubSettingsViewModel) {
+                val raw = settingsPrefs.getString("town_v1",null)
+                if (raw != null && raw != TownCode.save(before)) return@synchronized false
+                val bank = _stars.value - next.spend
+                if (bank !in 0..999999 || !townStore.access.unlocked) return@synchronized false
+                val oldBank = _stars.value
+                val saved = settingsPrefs.edit().putString("town_v1",TownCode.save(next.town))
+                    .putInt("chillbox_stars",bank).commit()
+                if (saved) { _stars.value = bank; DriveSave.townChanged(getApplication()) }
+                else settingsPrefs.edit().putString("town_v1",raw).putInt("chillbox_stars",oldBank).commit()
+                saved
+            }
+        }
+    }
+
+    @Synchronized fun addStars(amount: Int) {
         if (amount <= 0) return
         val next = (_stars.value + amount).coerceAtMost(999_999)
         settingsPrefs.edit().putInt("chillbox_stars", next).apply()
         _stars.value = next
     }
 
-    fun trySpendStars(cost: Int): Boolean {
+    @Synchronized fun claimPremiumWelcomeStars(): Boolean {
+        if (settingsPrefs.getBoolean("premium_welcome_stars_claimed", false)) return false
+        settingsPrefs.edit().putBoolean("premium_welcome_stars_claimed", true).apply()
+        addStars(StarEconomy.PREMIUM_GIFT)
+        playVictoryChime()
+        return true
+    }
+
+    @Synchronized fun trySpendStars(cost: Int): Boolean {
         if (cost <= 0) return true
         if (_stars.value < cost) return false
         val next = (_stars.value - cost).coerceAtLeast(0)
@@ -221,6 +301,7 @@ class HubSettingsViewModel(app: Application) : AndroidViewModel(app) {
     fun setSoundEnabled(enabled: Boolean) {
         settingsPrefs.edit().putBoolean("sound_enabled", enabled).apply()
         _settings.update { it.copy(isSoundEnabled = enabled) }
+        if (enabled) soundEngine.warmUp(false) else soundEngine.stopAll()
     }
 
     fun setMusicEnabled(enabled: Boolean) {
@@ -234,6 +315,7 @@ class HubSettingsViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun setInGameplay(inGameplay: Boolean) {
+        if (_settings.value.isSoundEnabled) soundEngine.warmUp(inGameplay)
         musicPlayer.setInGameplay(inGameplay)
     }
 
@@ -279,10 +361,41 @@ class HubSettingsViewModel(app: Application) : AndroidViewModel(app) {
         _settings.update { it.copy(language = language) }
     }
 
+    fun markGoogleRegistered() {
+        settingsPrefs.edit().putBoolean("google_registered", true).apply()
+        _settings.update { it.copy(isGoogleRegistered = true) }
+    }
+
+    fun saveRegisteredPlayerName(raw: String): ProfanityFilter.NameValidationError {
+        if (!_settings.value.isGoogleRegistered) return ProfanityFilter.NameValidationError.INVALID_CHARS
+        val err = ProfanityFilter.validatePlayerName(raw)
+        if (err != ProfanityFilter.NameValidationError.NONE) return err
+        val clean = ProfanityFilter.sanitizeName(raw, 16)
+        settingsPrefs.edit()
+            .putBoolean("google_registered", true)
+            .putString("player_name", clean)
+            .apply()
+        _settings.update { it.copy(isGoogleRegistered = true, playerName = clean) }
+        DriveSave.townChanged(getApplication())
+        return ProfanityFilter.NameValidationError.NONE
+    }
+
     fun setPlayerName(name: String) {
-        val clean = name.trim().take(16)
-        settingsPrefs.edit().putString("player_name", clean).apply()
-        _settings.update { it.copy(playerName = clean) }
+        saveRegisteredPlayerName(name)
+    }
+
+    internal val foxPraise = FoxPraise()
+
+    internal fun loadGameFox(slot: String, fallback: FoxAnchor) = FoxAnchor(
+        settingsPrefs.getFloat(slot + "_x", fallback.x).coerceIn(0f, 1f),
+        settingsPrefs.getFloat(slot + "_y", fallback.y).coerceIn(0f, 1f)
+    )
+
+    internal fun saveGameFox(slot: String, position: FoxAnchor) {
+        settingsPrefs.edit()
+            .putFloat(slot + "_x", position.x)
+            .putFloat(slot + "_y", position.y)
+            .apply()
     }
 
     fun setMascotWidgetVisible(visible: Boolean) {
@@ -351,6 +464,7 @@ class HubSettingsViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     override fun onCleared() {
+        if (storeRef.isInitialized()) storeRef.value.close()
         super.onCleared()
         soundEngine.release()
         musicPlayer.release()

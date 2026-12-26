@@ -1,5 +1,7 @@
 package com.chill.box.games.watersort
 
+import com.chill.box.core.StarEconomy
+
 import android.app.Application
 import android.content.Context
 import android.graphics.Paint
@@ -55,10 +57,13 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.chill.box.core.CampaignDifficulty
 import com.chill.box.core.ChillMotion
 import com.chill.box.core.DEADLOCK_TITLE
-import com.chill.box.core.DEADLOCK_MESSAGE
 import com.chill.box.core.GameTutorialDialog
+import com.chill.box.core.DuelPhase
+import com.chill.box.core.FoxMoves
+import com.chill.box.core.GameFoxy
 import com.chill.box.core.HubGame
 import com.chill.box.core.HubSettingsViewModel
 import com.chill.box.core.LocalAppPalette
@@ -73,6 +78,12 @@ import com.chill.box.core.StudioModeCardSpec
 import com.chill.box.core.StudioBoosterSpec
 import com.chill.box.core.StudioBoosterDock
 import com.chill.box.core.ChillIconType
+import com.chill.box.core.CampaignDialogEvent
+import com.chill.box.core.CampaignDialogHost
+import com.chill.box.core.GameDeadlockDialog
+import com.chill.box.core.GameBackMenuDialog
+import com.chill.box.core.CampaignProgressStore
+import com.chill.box.core.CampaignTrack
 import com.chill.box.core.MascotDialogTitle
 import com.chill.box.core.MascotPose
 import com.chill.box.core.SharedIconButton
@@ -106,7 +117,7 @@ import kotlin.math.min
 import kotlin.math.sin
 import kotlin.random.Random
 
-private const val TUBE_CAPACITY = 4
+internal const val TUBE_CAPACITY = 4
 
 enum class WaterSortMode(val prefPrefix: String, val titleRu: String, val titleEn: String) {
     CLASSIC("", "Колбы", "Flasks"),
@@ -145,7 +156,11 @@ data class WaterSortUiState(
     val extraTubeCount: Int = 3,
     val autoMoveCount: Int = 3,
     val shuffleCount: Int = 3,
-    val statusBanner: String? = null
+    val statusBanner: String? = null,
+    val campaignDialog: CampaignDialogEvent? = null,
+    val nextCampaignLevel: Int? = null,
+    val pendingCampaignEvent: CampaignDialogEvent? = null,
+    val inSkippedCleanup: Boolean = false
 )
 
 class WaterSortViewModel(app: Application) : AndroidViewModel(app) {
@@ -156,6 +171,13 @@ class WaterSortViewModel(app: Application) : AndroidViewModel(app) {
 
     private data class WaterSnapshot(val tubes: List<List<TileColor>>, val hiddenLayers: List<Int>, val extraTubeUsed: Boolean)
     private val history = ArrayDeque<WaterSnapshot>()
+    private val classicCampaign = CampaignProgressStore(prefs, CampaignTrack.WATER_SORT_CLASSIC)
+    private val mysteryCampaign = CampaignProgressStore(prefs, CampaignTrack.WATER_SORT_MYSTERY)
+    private var isDuelSession = false
+    private var attemptFailRecorded = false
+
+    private fun campaignFor(mode: WaterSortMode = _uiState.value.mode): CampaignProgressStore =
+        if (mode == WaterSortMode.MYSTERY) mysteryCampaign else classicCampaign
 
     init {
         refreshMenuStats()
@@ -171,14 +193,26 @@ class WaterSortViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun selectMode(mode: WaterSortMode) {
+        isDuelSession = false
         history.clear()
+        val store = campaignFor(mode)
         if (!restoreSession(mode)) {
-            val lvl = prefs.getInt("${mode.prefPrefix}level_number", 1).coerceAtLeast(1)
+            val lvl = prefs.getInt("${mode.prefPrefix}level_number", 1).coerceIn(1, store.totalLevels())
             startLevel(lvl, mode)
+        }
+        val openEv = store.onModeOpened(_uiState.value.levelNumber)
+        val snap = store.read()
+        _uiState.update {
+            it.copy(
+                campaignDialog = openEv,
+                inSkippedCleanup = snap.inSkippedCleanup
+            )
         }
     }
 
     fun startDuel(seed: Long) {
+        isDuelSession = true
+        attemptFailRecorded = false
         history.clear()
         val rng = Random(seed)
         val tubes = generateSolvableTubes(6, rng)
@@ -207,16 +241,14 @@ class WaterSortViewModel(app: Application) : AndroidViewModel(app) {
 
     fun startLevel(levelNumber: Int, modeOverride: WaterSortMode = _uiState.value.mode) {
         history.clear()
-        val lvl = levelNumber.coerceAtLeast(1)
-        val colorCount = when {
-            lvl <= 3 -> 4
-            lvl <= 10 -> 5
-            lvl <= 25 -> 6
-            else -> 7
-        }
-        val tubes = generateSolvableTubes(colorCount)
+        attemptFailRecorded = false
+        val store = campaignFor(modeOverride)
+        val lvl = levelNumber.coerceIn(1, store.totalLevels())
+        val colorCount = CampaignDifficulty.flaskColors(lvl)
+        val tubes = buildFlaskPuzzle(TileColor.entries.take(colorCount),
+            CampaignDifficulty.flaskShuffleSteps(lvl), keepEmpty = lvl <= 24, rng = Random).tubes
         val hidden = if (modeOverride == WaterSortMode.MYSTERY) {
-            tubes.map { t -> if (t.size <= 1) 0 else computeInitialHiddenCount(t) }
+            tubes.map { computeInitialHiddenCount(it).coerceAtMost(CampaignDifficulty.hiddenFlaskLayers(lvl)) }
         } else {
             List(tubes.size) { 0 }
         }
@@ -239,7 +271,11 @@ class WaterSortViewModel(app: Application) : AndroidViewModel(app) {
             extraTubeCount = prefs.getInt("b_extra", _uiState.value.extraTubeCount.coerceAtLeast(3)),
             autoMoveCount = prefs.getInt("b_auto", _uiState.value.autoMoveCount.coerceAtLeast(3)),
             shuffleCount = prefs.getInt("b_shuffle", _uiState.value.shuffleCount.coerceAtLeast(3)),
-            statusBanner = null
+            statusBanner = null,
+            campaignDialog = null,
+            nextCampaignLevel = null,
+            pendingCampaignEvent = null,
+            inSkippedCleanup = store.read().inSkippedCleanup
         )
         saveSession()
     }
@@ -269,20 +305,93 @@ class WaterSortViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun restartLevel() {
-        startLevel(_uiState.value.levelNumber)
+        val st = _uiState.value
+        if (!isDuelSession && !st.isLevelCompleted && !attemptFailRecorded) {
+            attemptFailRecorded = true
+            val offer = campaignFor(st.mode).recordFailedAttempt(st.levelNumber)
+            if (offer != null) {
+                _uiState.update { it.copy(campaignDialog = offer) }
+                return
+            }
+        }
+        startLevel(st.levelNumber)
     }
 
     fun nextLevel() {
-        startLevel(_uiState.value.levelNumber + 1)
+        val st = _uiState.value
+        val pendingEv = st.pendingCampaignEvent
+        if (pendingEv != null) {
+            _uiState.update {
+                it.copy(
+                    isLevelCompleted = false,
+                    pendingCampaignEvent = null,
+                    campaignDialog = pendingEv
+                )
+            }
+            return
+        }
+        val target = st.nextCampaignLevel ?: (st.levelNumber + 1).coerceAtMost(campaignFor(st.mode).totalLevels())
+        startLevel(target)
+    }
+
+    fun acceptCampaignSkip() {
+        val st = _uiState.value
+        val store = campaignFor(st.mode)
+        val (nextLvl, revealEv) = store.acceptSkipLevel(st.levelNumber)
+        if (revealEv != null) {
+            _uiState.update {
+                it.copy(
+                    isStuck = false,
+                    campaignDialog = revealEv,
+                    inSkippedCleanup = true
+                )
+            }
+            prefs.edit().putInt("${st.mode.prefPrefix}level_number", nextLvl).putString("${st.mode.prefPrefix}tubes", "").apply()
+            refreshMenuStats()
+        } else {
+            startLevel(nextLvl)
+        }
+    }
+
+    fun declineCampaignSkip() {
+        val st = _uiState.value
+        campaignFor(st.mode).declineSkipOffer(st.levelNumber)
+        _uiState.update { it.copy(campaignDialog = null) }
+        startLevel(st.levelNumber)
+    }
+
+    fun startSkippedCleanupLevel(level: Int) {
+        _uiState.update { it.copy(campaignDialog = null) }
+        startLevel(level)
+    }
+
+    fun acceptNewLevels(resumeLevel: Int) {
+        val st = _uiState.value
+        val target = resumeLevel.coerceIn(1, campaignFor(st.mode).totalLevels())
+        _uiState.update { it.copy(campaignDialog = null) }
+        if (target != st.levelNumber || st.isLevelCompleted) {
+            startLevel(target)
+        }
+    }
+
+    fun dismissStuckForBooster() {
+        _uiState.update { it.copy(isStuck = false, isTrueDeadlock = false) }
+        showTempBanner(t("⚡ Выбери бустер снизу!", "⚡ Pick a booster below!"))
+    }
+
+    fun replayCampaignFromStart() {
+        campaignFor(_uiState.value.mode).resetForReplayFromLevel1()
+        _uiState.update { it.copy(campaignDialog = null, pendingCampaignEvent = null, nextCampaignLevel = null) }
+        startLevel(1)
     }
 
     fun addExtraTube(hubVm: HubSettingsViewModel) {
         val cur = _uiState.value
         if (cur.extraTubeUsed || cur.isLevelCompleted) return
         val useFree = cur.extraTubeCount > 0
-        if (!useFree && !hubVm.trySpendStars(120)) {
+        if (!useFree && !hubVm.trySpendStars(StarEconomy.UTILITY)) {
             hubVm.playBlockedBump()
-            showTempBanner(t("Подкопим? Нужно 120 ⭐", "Let’s save up! Need 120 ⭐"))
+            showTempBanner(t("Подкопим? Нужно ${StarEconomy.UTILITY} ⭐", "Let’s save up! Need ${StarEconomy.UTILITY} ⭐"))
             return
         }
         history.addLast(WaterSnapshot(cur.tubes, cur.hiddenLayers, cur.extraTubeUsed))
@@ -334,9 +443,9 @@ class WaterSortViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         val useFree = cur.autoMoveCount > 0
-        if (!useFree && !hubVm.trySpendStars(100)) {
+        if (!useFree && !hubVm.trySpendStars(StarEconomy.BASIC)) {
             hubVm.playBlockedBump()
-            showTempBanner(t("Подкопим? Нужно 100 ⭐", "Let’s save up! Need 100 ⭐"))
+            showTempBanner(t("Подкопим? Нужно ${StarEconomy.BASIC} ⭐", "Let’s save up! Need ${StarEconomy.BASIC} ⭐"))
             return
         }
         _uiState.update { st ->
@@ -346,7 +455,7 @@ class WaterSortViewModel(app: Application) : AndroidViewModel(app) {
                 statusBanner = t("⚡ Бульк! Автоход готов", "⚡ Glug! Auto-pour complete!")
             )
         }
-        onTubeTapped(move.second, hubVm)
+        onTubeTapped(move.second, hubVm, manual = false)
         clearBannerLater(t("⚡ Бульк! Автоход готов", "⚡ Glug! Auto-pour complete!"))
     }
 
@@ -362,9 +471,9 @@ class WaterSortViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         val useFree = cur.shuffleCount > 0
-        if (!useFree && !hubVm.trySpendStars(150)) {
+        if (!useFree && !hubVm.trySpendStars(StarEconomy.AREA)) {
             hubVm.playBlockedBump()
-            showTempBanner(t("Подкопим? Нужно 150 ⭐", "Let’s save up! Need 150 ⭐"))
+            showTempBanner(t("Подкопим? Нужно ${StarEconomy.AREA} ⭐", "Let’s save up! Need ${StarEconomy.AREA} ⭐"))
             return
         }
         history.addLast(WaterSnapshot(cur.tubes, cur.hiddenLayers, cur.extraTubeUsed))
@@ -430,7 +539,7 @@ class WaterSortViewModel(app: Application) : AndroidViewModel(app) {
         saveSession()
     }
 
-    fun onTubeTapped(index: Int, hubVm: HubSettingsViewModel) {
+    fun onTubeTapped(index: Int, hubVm: HubSettingsViewModel, manual: Boolean = true) {
         val cur = _uiState.value
         if (cur.isLevelCompleted || index !in cur.tubes.indices) return
 
@@ -489,15 +598,18 @@ class WaterSortViewModel(app: Application) : AndroidViewModel(app) {
         val destSolved = isTubeSolved(toAfter)
         val completed = nextTubes.all { it.isEmpty() || isTubeSolved(it) }
         val stuckNow = !completed && !hasAnyProductivePour(nextTubes)
-        val trueDeadlockNow = stuckNow && cur.extraTubeUsed && !canOneStepUndoHelp(cur.tubes, sel, index)
+        val trueDeadlockNow = stuckNow && cur.extraTubeUsed
 
         when {
-            completed -> { hubVm.playVictoryChime(); hubVm.addStars(if (cur.mode == WaterSortMode.MYSTERY) 50 else 35) }
+            completed -> { hubVm.playVictoryChime(); hubVm.addStars(if (cur.mode == WaterSortMode.MYSTERY) StarEconomy.FLASK_MYSTERY else StarEconomy.FLASK_CLASSIC) }
             destSolved -> hubVm.playClearPop()
             else -> hubVm.playWaterPour()
         }
 
         val nowNs = System.nanoTime()
+        if (!completed && !stuckNow) {
+            hubVm.foxPraise.offer(FoxMoves.flask(manual, destSolved, moveCount, fromAfter.isEmpty()))
+        }
         val pour = WaterPourAnim(
             fromIndex = sel,
             toIndex = index,
@@ -521,6 +633,15 @@ class WaterSortViewModel(app: Application) : AndroidViewModel(app) {
             )
         }
 
+        val winPlan = if (completed && !isDuelSession) {
+            attemptFailRecorded = false
+            campaignFor(cur.mode).onLevelCompleted(cur.levelNumber)
+        } else null
+        val skipOffer = if (stuckNow && !isDuelSession && !attemptFailRecorded) {
+            attemptFailRecorded = true
+            campaignFor(cur.mode).recordFailedAttempt(cur.levelNumber)
+        } else null
+
         viewModelScope.launch {
             delay(310L)
             if (stuckNow) {
@@ -532,9 +653,14 @@ class WaterSortViewModel(app: Application) : AndroidViewModel(app) {
                     pourAnim = clearedPour,
                     isLevelCompleted = completed,
                     isStuck = stuckNow,
-                    isTrueDeadlock = trueDeadlockNow
+                    isTrueDeadlock = trueDeadlockNow,
+                    nextCampaignLevel = winPlan?.nextLevel ?: st.nextCampaignLevel,
+                    pendingCampaignEvent = winPlan?.event ?: st.pendingCampaignEvent,
+                    campaignDialog = skipOffer ?: st.campaignDialog,
+                    inSkippedCleanup = campaignFor(st.mode).read().inSkippedCleanup
                 )
             }
+            saveSession()
         }
         saveSession()
     }
@@ -614,6 +740,7 @@ class WaterSortViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun saveSession() {
+        if (isDuelSession) return
         val st = _uiState.value
         if (st.tubes.isEmpty()) return
         val pfx = st.mode.prefPrefix
@@ -621,9 +748,14 @@ class WaterSortViewModel(app: Application) : AndroidViewModel(app) {
             if (tube.isEmpty()) "-" else tube.joinToString(",") { it.ordinal.toString() }
         }
         val hiddenStr = st.hiddenLayers.joinToString(",")
+        val savedLvl = if (st.isLevelCompleted) {
+            st.nextCampaignLevel ?: st.levelNumber
+        } else {
+            st.levelNumber
+        }
         prefs.edit()
-            .putInt("${pfx}level_number", st.levelNumber)
-            .putString("${pfx}tubes", serialized)
+            .putInt("${pfx}level_number", savedLvl.coerceIn(1, campaignFor(st.mode).totalLevels()))
+            .putString("${pfx}tubes", if (st.isLevelCompleted) "" else serialized)
             .putString("${pfx}hidden", hiddenStr)
             .putInt("${pfx}moves", st.moves)
             .putBoolean("${pfx}extra_used", st.extraTubeUsed)
@@ -788,7 +920,7 @@ fun WaterSortHost(
             ),
             challengeMode = StudioModeCardSpec(
                 title = tr("Загадка (?)", "Mystery (?)"),
-                badge = tr("ВЫЗОВ +50 ⭐", "CHALLENGE +50 ⭐"),
+                badge = tr("ВЫЗОВ +${StarEconomy.FLASK_MYSTERY} ⭐", "CHALLENGE +${StarEconomy.FLASK_MYSTERY} ⭐"),
                 subtitle = tr("Виден только верхний цвет! Нижние слои открываются по мере переливания.", "Only the top layer is visible! Reveal hidden colors as you pour."),
                 statusText = tr("Уровень ${state.mysteryLevel}", "Level ${state.mysteryLevel}"),
                 icon = ChillIconType.HELP,
@@ -813,8 +945,17 @@ fun WaterSortHost(
         }
     }
 
+    var showBackMenu by rememberSaveable { mutableStateOf(false) }
     BackHandler(enabled = true) {
-        if (isDuel) { onExitToHub() } else { vm.saveSession(); inModeMenu = true }
+        when {
+            isDuel -> onExitToHub()
+            showSettings -> showSettings = false
+            showAbout -> showAbout = false
+            showTutorial -> showTutorial = false
+            showBackMenu -> showBackMenu = false
+            !state.isStuck && !state.isLevelCompleted && state.campaignDialog == null -> showBackMenu = true
+            else -> { vm.saveSession(); inModeMenu = true }
+        }
     }
 
     val latestState by rememberUpdatedState(state)
@@ -871,18 +1012,10 @@ fun WaterSortHost(
     val tubeGeometry = remember(state.tubes.size, palette) { TubeGeometry() }
     val tubesCanvas: @Composable (Modifier) -> Unit = { mod ->
         val activePour = state.pourAnim
-        val rippleTimeSec = if (activePour != null && palette.useShaders) ((frameTimeNanos - activePour.startTimeNanos) / 1_000_000_000f).coerceAtLeast(0f) else 0f
-        val rippleStrength = if (activePour != null && palette.useShaders) {
-            val frac = ((frameTimeNanos - activePour.startTimeNanos) / activePour.durationNanos.toFloat()).coerceIn(0f, 1f)
-            sin(frac * PI).toFloat() * 1.85f
-        } else 0f
         Canvas(
             modifier = mod
-                .studioWaterRippleShader(
-                    enabled = palette.useShaders,
-                    timeSec = rippleTimeSec,
-                    strengthPx = rippleStrength
-                )
+                .studioWaterRippleShader(palette.useShaders, activePour?.startTimeNanos ?: 0L,
+                    activePour?.durationNanos ?: 0L) { frameTimeNanos }
                 .pointerInput(Unit) {
                 detectTapGestures { tap ->
                     val cur = latestState
@@ -1002,7 +1135,7 @@ fun WaterSortHost(
                     tubePath.lineTo(left + width, top)
                     tubePath.close()
 
-                    drawPath(tubePath, color = palette.surfaceTop.copy(alpha = if (palette.isHighContrast || palette.isRetro) 0.94f else 0.80f))
+                    drawPath(tubePath, color = palette.surfaceTop.copy(alpha = if (palette.isHighContrast || palette.isRetro) 0.94f else 0.68f))
 
                     val usableH = height * 0.86f
                     val unitH = usableH / TUBE_CAPACITY
@@ -1034,8 +1167,10 @@ fun WaterSortHost(
                                 )
                             } else {
                                 val style = palette.tileStyle(color)
-                                drawRect(style.top, Offset(left, segTop), Size(width, unitH + 1f))
-                                drawLiquidDecor(left, segTop, width, unitH, idx, style, palette, textPaint, color)
+                                drawLiquidLayer(left, segTop, width, unitH, style, palette)
+                                if (palette.isHighContrast) {
+                                    drawLiquidNumber(left, segTop, width, unitH, style, textPaint, color)
+                                }
                             }
                         }
 
@@ -1047,13 +1182,7 @@ fun WaterSortHost(
                                 val segBottom = top + height - pour.fromAfterSize * unitH
                                 val drainH = remainingFrac * unitH
                                 val segTop = segBottom - drainH
-                                drawRect(style.top, Offset(left, segTop), Size(width, drainH + 1f))
-                                drawLine(
-                                    color = style.rim.copy(alpha = 0.80f),
-                                    start = Offset(left, segTop + 1.5f),
-                                    end = Offset(left + width, segTop + 1.5f),
-                                    strokeWidth = 2.5f
-                                )
+                                drawLiquidLayer(left, segTop, width, drainH, style, palette)
                             }
                         }
 
@@ -1066,10 +1195,10 @@ fun WaterSortHost(
                                 val riseH = addedFrac * unitH
                                 val segTop = segBottom - riseH
                                 val waveAmp = sin(pourRawT * PI).toFloat() * (3.2f * this.density)
-                                drawRect(style.top, Offset(left, segTop), Size(width, riseH + 1f))
+                                drawLiquidLayer(left, segTop, width, riseH, style, palette)
                                 // Translucent animated meniscus oval on surface
                                 drawOval(
-                                    color = lerp(style.top, Color.White, 0.36f),
+                                    color = lerp(style.top, style.rim, if (palette.isCartoon) 0.62f else 0.35f),
                                     topLeft = Offset(left - 1f, segTop - waveAmp * 0.65f),
                                     size = Size(width + 2f, (5.5f * this.density) + waveAmp)
                                 )
@@ -1079,50 +1208,31 @@ fun WaterSortHost(
 
                     if (!palette.isHighContrast && !palette.isRetro) {
                         clipPath(tubePath) {
-                            if (palette.isCartoon && width > 0f) {
-                                // Continuous cylinder reflection, including during a pour.
+                            if (palette.isCartoon) {
                                 val glass = tubeGeometry.glass.getOrPut(left) {
                                     Brush.horizontalGradient(
-                                    0f to palette.shadowColor.copy(alpha = .44f),
-                                    .08f to palette.accentBlue.copy(alpha = .18f),
-                                    .14f to Color.White.copy(alpha = .19f),
-                                    .34f to Color.Transparent,
-                                    .58f to Color.Transparent,
-                                    .79f to palette.shadowColor.copy(alpha = .21f),
-                                    .91f to Color.White.copy(alpha = .30f),
-                                    1f to palette.shadowColor.copy(alpha = .46f),
-                                    startX = left, endX = left + width
+                                        0f to palette.shadowColor.copy(alpha = .35f),
+                                        .075f to palette.accentBlue.copy(alpha = .16f),
+                                        .115f to Color.White.copy(alpha = if (palette.isDarkSurface) .26f else .37f),
+                                        .18f to Color.Transparent,
+                                        .81f to Color.Transparent,
+                                        .91f to palette.accentBlue.copy(alpha = .14f),
+                                        .96f to Color.White.copy(alpha = .20f),
+                                        1f to palette.shadowColor.copy(alpha = .29f),
+                                        startX = left, endX = left + width
                                     )
                                 }
                                 drawRect(glass, Offset(left, top), Size(width, height))
+                                drawOval(Color.White.copy(alpha = .25f),
+                                    Offset(left + width * .22f, top + height - width * .20f),
+                                    Size(width * .56f, width * .09f))
+                            } else {
+                                val edge = if (palette.isArcade16) width * .07f else width * .035f
+                                drawRect(palette.surfaceHighlight.copy(alpha = .29f),
+                                    Offset(left + width * .075f, top + height * .08f), Size(edge, height * .84f))
+                                drawRect(palette.shadowColor.copy(alpha = .17f),
+                                    Offset(left + width * .91f, top + height * .09f), Size(edge, height * .80f))
                             }
-                            // Thick studio glass left specular bar
-                            drawRoundRect(
-                                brush = Brush.verticalGradient(
-                                    colors = listOf(
-                                        Color.White.copy(alpha = if (palette.isDarkSurface) 0.34f else 0.62f),
-                                        Color.White.copy(alpha = if (palette.isDarkSurface) 0.10f else 0.24f)
-                                    ),
-                                    startY = top + height * 0.05f,
-                                    endY = top + height * 0.86f
-                                ),
-                                topLeft = Offset(left + width * 0.13f, top + height * 0.05f),
-                                size = Size(width * 0.15f, height * 0.80f),
-                                cornerRadius = CornerRadius(width * 0.12f, width * 0.12f)
-                            )
-                            // Secondary right edge glass rim reflection
-                            drawRoundRect(
-                                color = Color.White.copy(alpha = if (palette.isDarkSurface) 0.14f else 0.30f),
-                                topLeft = Offset(left + width * 0.81f, top + height * 0.10f),
-                                size = Size(width * 0.07f, height * 0.68f),
-                                cornerRadius = CornerRadius(width * 0.06f, width * 0.06f)
-                            )
-                            // Thick curved glass base highlight refraction
-                            drawOval(
-                                color = Color.White.copy(alpha = if (palette.isDarkSurface) 0.16f else 0.34f),
-                                topLeft = Offset(left + width * 0.20f, top + height - width * 0.34f),
-                                size = Size(width * 0.60f, width * 0.18f)
-                            )
                         }
                     }
 
@@ -1149,11 +1259,8 @@ fun WaterSortHost(
                     )
                     if (palette.isCartoon && !palette.isHighContrast) {
                         drawRoundRect(
-                            Brush.horizontalGradient(
-                                listOf(Color.White.copy(alpha = .14f), Color.White.copy(alpha = .89f),
-                                    Color.White.copy(alpha = .22f), Color.White.copy(alpha = .58f)),
-                                startX = left, endX = left + width
-                            ), Offset(left - lipOverhang * .45f, top - 1.9f * density),
+                            palette.surfaceHighlight.copy(alpha = if (palette.isDarkSurface) .48f else .64f),
+                            Offset(left - lipOverhang * .45f, top - 1.9f * density),
                             Size(width + lipOverhang * .90f, 2.2f * density), lipCorner
                         )
                     }
@@ -1223,26 +1330,26 @@ fun WaterSortHost(
             val wsBoosters = listOf(
                 StudioBoosterSpec(
                     icon = ChillIconType.TUBE_PLUS,
-                    title = tr("+1 колба", "+1 Flask"),
+                    title = tr("Пустая колба", "Empty flask"),
                     count = state.extraTubeCount,
-                    price = 120,
+                    price = StarEconomy.UTILITY,
                     enabled = !state.extraTubeUsed && !state.isLevelCompleted,
                     badgeOverride = if (state.extraTubeUsed) tr("ИСП", "USED") else null,
                     onClick = { vm.addExtraTube(hubVm) }
                 ),
                 StudioBoosterSpec(
                     icon = ChillIconType.BOLT,
-                    title = tr("Авто-ход", "Auto"),
+                    title = tr("Автоперелив", "Auto-pour"),
                     count = state.autoMoveCount,
-                    price = 100,
+                    price = StarEconomy.BASIC,
                     enabled = !state.isLevelCompleted,
                     onClick = { vm.autoPourBooster(hubVm) }
                 ),
                 StudioBoosterSpec(
                     icon = ChillIconType.SHUFFLE,
-                    title = tr("Тасовка", "Shuffle"),
+                    title = tr("Смешать слои", "Mix layers"),
                     count = state.shuffleCount,
-                    price = 150,
+                    price = StarEconomy.AREA,
                     enabled = !state.isLevelCompleted,
                     onClick = { vm.shuffleUnsolvedBooster(hubVm) }
                 )
@@ -1323,14 +1430,6 @@ fun WaterSortHost(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 TactileSecondaryButton(
-                                    text = tr("↩ Назад", "↩ Undo"),
-                                    enabled = state.canUndo,
-                                    fillWidth = true,
-                                    compact = true,
-                                    modifier = Modifier.weight(1f),
-                                    onClick = { vm.undo(hubVm) }
-                                )
-                                TactileSecondaryButton(
                                     text = tr("🔄 Заново", "🔄 Reset"),
                                     fillWidth = true,
                                     compact = true,
@@ -1357,9 +1456,6 @@ fun WaterSortHost(
                             if (isDuel) { onExitToHub() } else { vm.saveSession(); inModeMenu = true }
                         },
                         onOpenSettings = { showSettings = true },
-                        actionIconLabel = "↩",
-                        actionEnabled = state.canUndo,
-                        onActionClick = { vm.undo(hubVm) },
                         modifier = Modifier.widthIn(max = maxContentW)
                     )
 
@@ -1404,8 +1500,17 @@ fun WaterSortHost(
                 }
             }
 
+            if (hubSettings.isMascotWidgetVisible && !showSettings && !showAbout && !showTutorial &&
+                (!isDuel || duelState.phase == DuelPhase.PLAYING) &&
+                !state.isLevelCompleted && !state.isStuck
+            ) {
+                GameFoxy(hubVm, HubGame.WATER_SORT)
+            }
+
             VictoryConfettiOverlay(active = state.isLevelCompleted)
-            if (state.isLevelCompleted && !isDuel) {
+            if (state.isLevelCompleted && state.campaignDialog == null && !isDuel) {
+                val hasPending = state.pendingCampaignEvent != null
+                val nextNum = state.nextCampaignLevel ?: (state.levelNumber + 1)
                 AlertDialog(
                     onDismissRequest = {},
                     properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
@@ -1418,7 +1523,7 @@ fun WaterSortHost(
                     text = { Text(tr("Каждый цвет в своей колбе. Всего ходов — ${state.moves}.", "Every color’s in its own flask. Moves • ${state.moves}"), fontSize = 16.sp) },
                     confirmButton = {
                         TactilePrimaryButton(
-                            text = tr("Уровень ${state.levelNumber + 1}", "Level ${state.levelNumber + 1}"),
+                            text = if (hasPending) tr("Далее →", "Continue →") else tr("Уровень $nextNum", "Level $nextNum"),
                             onClick = vm::nextLevel,
                             modifier = Modifier.widthIn(min = 148.dp)
                         )
@@ -1426,72 +1531,47 @@ fun WaterSortHost(
                 )
             }
 
-            if (state.isStuck && !state.isLevelCompleted && !isDuel) {
-                val canBooster = !state.extraTubeUsed && (state.extraTubeCount > 0 || stars >= 120)
-                val deadlock = state.isTrueDeadlock || (!canBooster && !state.canUndo)
-                AlertDialog(
-                    onDismissRequest = {},
-                    properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
-                    modifier = TabletDialogModifier(),
-                    containerColor = palette.surface,
-                    titleContentColor = palette.textPrimary,
-                    textContentColor = palette.textPrimary,
-                    shape = palette.shape(28.dp),
-                    title = {
-                        MascotDialogTitle(
-                            pose = MascotPose.TRY_AGAIN,
-                            title = if (deadlock) DEADLOCK_TITLE else tr("Некуда перелить", "Nowhere to pour"),
-                            subtitle = tr("Ищем выход вместе!", "Let’s figure this out together."),
-                            mascotSize = 76.dp
-                        )
+            if (!isDuel) {
+                CampaignDialogHost(
+                    event = state.campaignDialog,
+                    track = if (state.mode == WaterSortMode.MYSTERY) CampaignTrack.WATER_SORT_MYSTERY else CampaignTrack.WATER_SORT_CLASSIC,
+                    onAcceptSkip = vm::acceptCampaignSkip,
+                    onDeclineSkip = vm::declineCampaignSkip,
+                    onStartSkippedCleanup = vm::startSkippedCleanupLevel,
+                    onAcceptNewLevels = vm::acceptNewLevels,
+                    onReplayFromStart = vm::replayCampaignFromStart,
+                    onBackToMenu = { vm.saveSession(); inModeMenu = true }
+                )
+            }
+
+            if (state.isStuck && !state.isLevelCompleted && state.campaignDialog == null && !isDuel) {
+                val deadlock = state.isTrueDeadlock
+                GameDeadlockDialog(
+                    title = if (deadlock) DEADLOCK_TITLE else tr("Некуда перелить", "Nowhere to pour"),
+                    subtitle = tr("Ищем выход вместе!", "Let’s figure this out together."),
+                    message = tr(
+                        "Ходов для переливания не осталось. Можно вернуться к колбам и выбрать бустер, начать уровень заново или выйти из игры.",
+                        "No valid pours left. Return to the flasks to pick a booster, restart the level, or exit the game."
+                    ),
+                    onUseBooster = vm::dismissStuckForBooster,
+                    onRestart = vm::restartLevel,
+                    onExitGame = { vm.saveSession(); inModeMenu = true }
+                )
+            }
+
+            if (showBackMenu && !isDuel) {
+                GameBackMenuDialog(
+                    gameTitle = state.mode.title,
+                    onRestart = {
+                        showBackMenu = false
+                        vm.restartLevel()
                     },
-                    text = {
-                        Text(
-                            text = if (deadlock) {
-                                DEADLOCK_MESSAGE
-                            } else if (canBooster) {
-                                tr("Я приберёг пустую колбу! Нажми «+1 колба», чтобы освободить место для переливания.", "I saved you an empty flask! Tap +1 Flask to make room for another pour.")
-                            } else {
-                                tr("Вернём последний ход или начнём уровень заново?", "Undo your last move or try this level again?")
-                            },
-                            fontSize = 16.sp,
-                            lineHeight = 22.sp
-                        )
+                    onExitGame = {
+                        showBackMenu = false
+                        vm.saveSession()
+                        inModeMenu = true
                     },
-                    confirmButton = {
-                        if (deadlock) {
-                            TactilePrimaryButton(
-                                text = tr("Новая игра", "New Game"),
-                                onClick = vm::restartLevel,
-                                modifier = Modifier.widthIn(min = 140.dp)
-                            )
-                        } else if (canBooster) {
-                            TactilePrimaryButton(
-                                text = tr("🧪 +1 колба", "🧪 +1 Flask"),
-                                onClick = { vm.addExtraTube(hubVm) },
-                                modifier = Modifier.widthIn(min = 140.dp)
-                            )
-                        } else {
-                            TactilePrimaryButton(
-                                text = tr("↩ Отменить", "↩ Undo"),
-                                onClick = { vm.undo(hubVm) },
-                                modifier = Modifier.widthIn(min = 140.dp)
-                            )
-                        }
-                    },
-                    dismissButton = if (!deadlock) {
-                        {
-                            TactileSecondaryButton(
-                                text = if (canBooster && state.canUndo) tr("↩ Отменить", "↩ Undo") else tr("Новая игра", "New Game"),
-                                compact = true,
-                                onClick = {
-                                    if (canBooster && state.canUndo) vm.undo(hubVm) else vm.restartLevel()
-                                }
-                            )
-                        }
-                    } else {
-                        null
-                    }
+                    onDismiss = { showBackMenu = false }
                 )
             }
 
@@ -1547,77 +1627,63 @@ fun WaterSortHost(
     }
 }
 
-private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawLiquidDecor(
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawLiquidLayer(
     left: Float,
-    segTop: Float,
+    top: Float,
     width: Float,
-    unitH: Float,
-    idx: Int,
+    height: Float,
     style: com.chill.box.core.TileVisualStyle,
-    palette: com.chill.box.core.AppPalette,
+    palette: com.chill.box.core.AppPalette
+) {
+    if (height <= 0f) return
+    drawRect(style.top, Offset(left, top), Size(width, height + 1f))
+    val edge = minOf(height, if (palette.isHighContrast) 3f else 1.8f * density)
+    if (palette.isHighContrast) {
+        drawRect(style.rim, Offset(left, top), Size(width, edge))
+        return
+    }
+
+    val shadowWidth = when {
+        palette.isRetro -> .25f
+        palette.isArcade16 -> .20f
+        palette.isLowPoly -> .29f
+        else -> .16f
+    }
+    drawRect(style.side.copy(alpha = if (palette.isRetro) .73f else .45f),
+        Offset(left + width * (1f - shadowWidth), top), Size(width * shadowWidth, height))
+    drawRect(style.rim.copy(alpha = .82f), Offset(left, top), Size(width, edge))
+    when {
+        palette.isRetro -> Unit
+        palette.isArcade16 -> drawRect(style.rim.copy(alpha = .52f),
+            Offset(left + width * .17f, top + height * .20f), Size(width * .10f, height * .60f))
+        palette.isLowPoly -> drawRect(style.rim.copy(alpha = .24f),
+            Offset(left, top + edge), Size(width * .31f, (height - edge).coerceAtLeast(0f)))
+        else -> {
+            val meniscus = minOf(height * .24f, width * .11f)
+            drawOval(style.rim.copy(alpha = .62f), Offset(left + width * .04f, top), Size(width * .92f, meniscus))
+            drawOval(Color.White.copy(alpha = .40f), Offset(left + width * .24f, top + meniscus * .20f),
+                Size(width * .33f, meniscus * .27f))
+        }
+    }
+}
+
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawLiquidNumber(
+    left: Float,
+    top: Float,
+    width: Float,
+    height: Float,
+    style: com.chill.box.core.TileVisualStyle,
     textPaint: Paint,
     color: TileColor
 ) {
-    if (palette.isRetro || palette.isArcade16) {
-        drawRect(
-            color = style.side.copy(alpha = if (palette.isArcade16) 0.62f else 0.55f),
-            topLeft = Offset(left + width * 0.72f, segTop),
-            size = Size(width * 0.28f, unitH + 1f)
-        )
-        drawRect(
-            color = style.rim.copy(alpha = 0.76f),
-            topLeft = Offset(left + width * 0.14f, segTop + unitH * 0.12f),
-            size = Size(width * 0.16f, unitH * 0.72f)
-        )
-    } else if (palette.isLowPoly) {
-        // Faceted crisp vertical light/shadow split for Low-Poly 3D liquid!
-        drawRect(
-            color = Color.White.copy(alpha = 0.20f),
-            topLeft = Offset(left, segTop),
-            size = Size(width * 0.42f, unitH + 1f)
-        )
-        drawRect(
-            color = style.side.copy(alpha = 0.36f),
-            topLeft = Offset(left + width * 0.65f, segTop),
-            size = Size(width * 0.35f, unitH + 1f)
-        )
-        drawLine(
-            color = style.rim.copy(alpha = 0.85f),
-            start = Offset(left, segTop + 1.5f),
-            end = Offset(left + width, segTop + 1.5f),
-            strokeWidth = 2.4f
-        )
-    } else {
-        drawLine(
-            color = style.rim.copy(alpha = if (palette.isHighContrast) 1f else 0.72f),
-            start = Offset(left, segTop + 1.5f),
-            end = Offset(left + width, segTop + 1.5f),
-            strokeWidth = if (palette.isHighContrast) 3f else 2.5f
-        )
-        if (!palette.isHighContrast) {
-            val capH = minOf(width * .18f, unitH * .25f)
-            drawOval(style.rim.copy(alpha = .58f), Offset(left, segTop), Size(width, capH))
-            drawOval(Color.White.copy(alpha = .42f), Offset(left + width * .24f, segTop + capH * .13f),
-                Size(width * .37f, capH * .22f))
-        }
-        if (palette.areEffectsEnabled && !palette.isHighContrast) {
-            drawCircle(
-                color = Color.White.copy(alpha = 0.34f),
-                radius = (width * 0.09f).coerceIn(2f, 5f),
-                center = Offset(left + width * (0.64f + (idx % 2) * 0.10f), segTop + unitH * 0.52f)
-            )
-        }
-    }
-    if (palette.isHighContrast) {
-        textPaint.color = style.textColor.toArgb()
-        textPaint.textSize = (width * 0.42f).coerceAtMost(unitH * 0.65f)
-        drawContext.canvas.nativeCanvas.drawText(
-            (color.ordinal + 1).toString(),
-            left + width / 2f,
-            segTop + unitH / 2f + textPaint.textSize * 0.35f,
-            textPaint
-        )
-    }
+    textPaint.color = style.textColor.toArgb()
+    textPaint.textSize = (width * .42f).coerceAtMost(height * .65f)
+    drawContext.canvas.nativeCanvas.drawText(
+        (color.ordinal + 1).toString(),
+        left + width / 2f,
+        top + height / 2f + textPaint.textSize * .35f,
+        textPaint
+    )
 }
 
 private class TubeGeometry {

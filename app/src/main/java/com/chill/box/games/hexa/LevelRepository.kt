@@ -1,9 +1,13 @@
 package com.chill.box.games.hexa
 
+import com.chill.box.core.StarEconomy
+
 import com.chill.box.core.AppLanguage
 import com.chill.box.core.ChillLocale
 import com.chill.box.core.t
 
+import com.chill.box.core.CampaignPackCatalog
+import com.chill.box.core.CampaignTrack
 import com.chill.box.core.TileColor
 
 import kotlin.math.abs
@@ -11,10 +15,11 @@ import kotlin.math.roundToInt
 
 object LevelRepository {
 
-    const val TOTAL_LEVELS = 200
+    const val BASE_LEVELS = 200
+    val TOTAL_LEVELS: Int get() = CampaignPackCatalog.totalLevels(CampaignTrack.HEXA_CLASSIC)
     const val LEVEL_TARGET_SCORE = 1000
     const val INFINITY_BOOSTER_STEP = 5000
-    const val BOOSTER_PRICE = 2000
+    const val BOOSTER_PRICE = StarEconomy.HEX
 
     private data class BoardTemplate(
         val name: String,
@@ -78,24 +83,43 @@ object LevelRepository {
     }
     private fun getLevelNameRu(levelNumber: Int): String {
         val clamped = levelNumber.coerceIn(1, TOTAL_LEVELS)
-        return templates[clamped - 1].name
+        return if (clamped <= templates.size) {
+            templates[clamped - 1].name
+        } else {
+            "Доп. поле #$clamped"
+        }
     }
 
     fun getTierSubtitle(tierIndex: Int): String = when (tierIndex) {
-        0 -> t("Глава 1 (1–50): Спокойный старт • 4–6 цветов", "Chapter 1 (1–50): Calm Start • 4–6 colors")
-        1 -> t("Глава 2 (51–100): Геометрия и мосты • 6–8 цветов", "Chapter 2 (51–100): Bridges & Shapes • 6–8 colors")
-        2 -> t("Глава 3 (101–150): Сложные лабиринты • 7–9 цветов", "Chapter 3 (101–150): Tricky Mazes • 7–9 colors")
-        else -> t("Глава 4 (151–200): Мастер-поля • Все 10 цветов", "Chapter 4 (151–200): Master Boards • All 10 colors")
+        0 -> t("Глава 1 (1–50): Спокойный старт • 3–5 цветов", "Chapter 1 (1–50): Calm Start • 3–5 colors")
+        1 -> t("Глава 2 (51–100): Геометрия и мосты • 5–7 цветов", "Chapter 2 (51–100): Bridges & Shapes • 5–7 colors")
+        2 -> t("Глава 3 (101–150): Сложные лабиринты • 7–8 цветов", "Chapter 3 (101–150): Tricky Mazes • 7–8 colors")
+        3 -> t("Глава 4 (151–200): Мастер-поля • 8–10 цветов", "Chapter 4 (151–200): Master Boards • 8–10 colors")
+        else -> {
+            val start = tierIndex * 50 + 1
+            val end = (tierIndex + 1) * 50
+            t("Глава ${tierIndex + 1} ($start–$end): Новые поля • Все 10 цветов", "Chapter ${tierIndex + 1} ($start–$end): Bonus Boards • All 10 colors")
+        }
     }
 
     fun getLevel(levelNumber: Int, mode: HexGameMode): LevelConfig {
-        if (mode == HexGameMode.INFINITY) {
-            return buildInfinityBoard()
-        }
+        if (mode == HexGameMode.INFINITY) return buildInfinityBoard()
+        val original = buildClassicBoard(levelNumber)
+        return if (original.number <= BASE_LEVELS) rebalanceCampaign(original) else original
+    }
 
+    // Retain the original deterministic board and deals for local multiplayer peers.
+    internal fun getDuelLevel(): LevelConfig = buildClassicBoard(15)
+
+    private fun buildClassicBoard(levelNumber: Int): LevelConfig {
         val clamped = levelNumber.coerceIn(1, TOTAL_LEVELS)
-        val template = templates[clamped - 1]
-        val progress = (clamped - 1) / (TOTAL_LEVELS - 1).toFloat() // 0.0 .. 1.0
+        val template = if (clamped <= templates.size) {
+            templates[clamped - 1]
+        } else {
+            val baseIdx = 150 + ((clamped - BASE_LEVELS - 1) % 50)
+            templates[baseIdx].copy(name = getLevelName(clamped))
+        }
+        val progress = ((clamped - 1) / (BASE_LEVELS - 1).toFloat()).coerceIn(0f, 1f)
 
         // Tactical, engaging difficulty progression across 200 levels (5 up to all 10 distinct colors)
         val colorCount = when {
@@ -164,6 +188,66 @@ object LevelRepository {
             monochromeChance = monochromeChance,
             maxTilesPerGroup = maxTilesPerGroup,
             starterStacksCount = starterStacksCount
+        )
+    }
+
+    private fun rebalanceCampaign(board: LevelConfig): LevelConfig {
+        val level = board.number
+        val progress = (level - 1) / (BASE_LEVELS - 1f)
+        val lockedProgress = progress * progress
+        val colorCount = when (level) {
+            in 1..10 -> 3
+            in 11..28 -> 4
+            in 29..55 -> 5
+            in 56..85 -> 6
+            in 86..120 -> 7
+            in 121..159 -> 8
+            in 160..184 -> 9
+            else -> TileColor.entries.size
+        }
+        val openRatio = when (level) {
+            in 1..10 -> 1f
+            in 11..50 -> 1f - (level - 10) / 40f * .18f
+            in 51..100 -> .82f - (level - 50) / 50f * .18f
+            in 101..150 -> .64f - (level - 100) / 50f * .15f
+            else -> .49f - (level - 150) / 50f * .11f
+        }
+        val minimumOpen = when {
+            level <= 50 -> 16
+            level <= 100 -> 14
+            else -> 10
+        }
+        val openCount = (board.cells.size * openRatio).roundToInt().coerceIn(minimumOpen, board.cells.size)
+        val lockedCount = board.cells.size - openCount
+        val firstLock = 10f + 70f * lockedProgress
+        val lastLock = 40f + 840f * lockedProgress
+        val cells = board.cells.keys.withIndex().associateTo(LinkedHashMap(board.cells.size)) { (i, coord) ->
+            val threshold = if (i < openCount) {
+                0
+            } else {
+                val fromFirst = (i - openCount).toFloat() / (lockedCount - 1).coerceAtLeast(1)
+                ((firstLock + (lastLock - firstLock) * fromFirst) / 10f).roundToInt() * 10
+            }
+            coord to threshold
+        }
+        return board.copy(
+            availableColors = TileColor.entries.take(colorCount),
+            cells = cells,
+            maxColorsPerStack = when {
+                level <= 36 -> 2
+                level <= 110 -> 3
+                else -> 4
+            },
+            monochromeChance = (.62f - progress * .58f).coerceAtLeast(.04f),
+            starterStacksCount = when (level) {
+                in 1..8 -> 1
+                in 9..25 -> 2
+                in 26..50 -> 3
+                in 51..85 -> 4
+                in 86..125 -> 5
+                else -> 6
+            },
+            starterMixedChance = (.18f + progress * .90f).coerceAtMost(.85f)
         )
     }
 
@@ -287,7 +371,6 @@ object LevelRepository {
             BoardTemplate("Классический гекс", gridR2),
             BoardTemplate("Вытянутый гекс", gridR3.filterTo(LinkedHashSet()) { abs(it.q) <= 2 && abs(it.q + it.r) <= 2 }),
             BoardTemplate("Ромб", gridR3.filterTo(LinkedHashSet()) { abs(it.q) <= 2 && abs(it.r) <= 2 }),
-            BoardTemplate("Бублик", rem(gridR2, 0 to 0)),
             BoardTemplate("Широкий кристалл", gridR3.filterTo(LinkedHashSet()) { abs(it.r) <= 2 && abs(it.q + it.r) <= 2 }),
             BoardTemplate("Песочные часы", rem(tallCol, -2 to 1, 2 to -1, -2 to 2, 2 to -2, -2 to 0, 2 to 0)),
             BoardTemplate("Две вершины", rem(gridTall, 0 to -3, 0 to 3, -2 to 2, 2 to -2)),
@@ -377,7 +460,13 @@ object LevelRepository {
             BoardTemplate("Великий монолит", rem(gridR4Tall, 0 to 0))
         )
 
-        val tier1 = buildInterleavedTier(tier1Seeds, 18, 29, 50, used)
+        val donutTemplate = BoardTemplate("Бублик", rem(gridR2, 0 to 0))
+        val tier1Base = buildInterleavedTier(tier1Seeds, 18, 29, 49, used)
+        val tier1 = if (used.add(donutTemplate.coords)) {
+            tier1Base + donutTemplate
+        } else {
+            tier1Base
+        }
         val tier2 = buildInterleavedTier(tier2Seeds, 24, 34, 50, used)
         val tier3 = buildInterleavedTier(tier3Seeds, 28, 41, 50, used)
         val tier4 = buildInterleavedTier(tier4Seeds, 35, 50, 49, used) + BoardTemplate("Абсолют", gridR4Tall)

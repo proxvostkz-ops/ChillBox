@@ -31,7 +31,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -49,6 +49,8 @@ import com.chill.box.core.ChillMascotImage
 import com.chill.box.core.LocalAppPalette
 import com.chill.box.core.MascotPose
 import com.chill.box.core.TactileBackground
+import com.chill.box.core.SeasonalCalendar
+import com.chill.box.core.HolidayTheme
 import com.chill.box.core.tr
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -81,7 +83,9 @@ fun HubSplashOverlay(onFinished: () -> Unit) {
         finishIntro()
     }
 
+    val activeHoliday = remember { SeasonalCalendar.activeHoliday() }
     TactileBackground(
+        winterSplash = true,
         modifier = Modifier
             .alpha(screenAlpha.value)
             .clickable(
@@ -119,7 +123,11 @@ fun HubSplashOverlay(onFinished: () -> Unit) {
                 )
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
-                    text = tr("Сборник спокойных головоломок", "Calm Offline Puzzle Collection"),
+                    text = if (activeHoliday == HolidayTheme.NEW_YEAR) {
+                        tr("С Новым годом! • Сборник головоломок", "Happy New Year! • Offline Puzzle Collection")
+                    } else {
+                        tr("Сборник спокойных головоломок", "Calm Offline Puzzle Collection")
+                    },
                     color = palette.textSecondary,
                     fontSize = if (isTablet) 20.sp else 16.sp,
                     fontWeight = FontWeight.Medium
@@ -135,7 +143,7 @@ private fun AnimatedSplashFox(size: Dp) {
     val haloColor = when {
         palette.isHighContrast -> Color(0xFFFFFFFF).copy(alpha = 0.14f)
         palette.isDarkSurface -> Color(0xFF8CC8FF).copy(alpha = 0.16f)
-        else -> Color.White.copy(alpha = 0.50f)
+        else -> palette.accentBlue.copy(alpha = 0.22f)
     }
     val shadowColor = when {
         palette.isHighContrast -> Color.Transparent
@@ -165,26 +173,16 @@ private fun AnimatedSplashFox(size: Dp) {
             Box(
                 modifier = Modifier
                     .size(width = boxWidth, height = size)
-                    .drawBehind {
-                        // Gentle ambient halo behind the mascot
-                        drawCircle(
-                            brush = Brush.radialGradient(
-                                colors = listOf(haloColor, Color.Transparent),
-                                center = Offset(this.size.width * 0.5f, this.size.height * 0.48f),
-                                radius = this.size.minDimension * 0.54f
-                            ),
-                            radius = this.size.minDimension * 0.54f,
-                            center = Offset(this.size.width * 0.5f, this.size.height * 0.48f)
-                        )
-                        // Clean native grounding shadow under the shoes (replaces GIF paper smudge)
-                        if (shadowColor.alpha > 0f) {
-                            val ovalW = this.size.width * 0.52f
-                            val ovalH = this.size.height * 0.055f
-                            drawOval(
-                                color = shadowColor,
-                                topLeft = Offset((this.size.width - ovalW) * 0.46f, this.size.height * 0.905f),
-                                size = Size(ovalW, ovalH)
-                            )
+                    .drawWithCache {
+                        val center = Offset(this.size.width * 0.46f, this.size.height * 0.42f)
+                        val radius = (this.size.minDimension * 0.55f).coerceAtLeast(1f)
+                        val halo = Brush.radialGradient(listOf(haloColor, Color.Transparent), center, radius)
+                        val ovalWidth = this.size.width * 0.52f
+                        val ovalSize = Size(ovalWidth, this.size.height * 0.055f)
+                        val ovalOrigin = Offset((this.size.width - ovalWidth) * 0.46f, this.size.height * 0.905f)
+                        onDrawBehind {
+                            drawCircle(halo, radius, center)
+                            if (shadowColor.alpha > 0f) drawOval(shadowColor, ovalOrigin, ovalSize)
                         }
                     },
                 contentAlignment = Alignment.Center

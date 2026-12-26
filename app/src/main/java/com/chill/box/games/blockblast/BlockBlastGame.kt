@@ -1,5 +1,7 @@
 package com.chill.box.games.blockblast
 
+import com.chill.box.core.StarEconomy
+
 import android.app.Application
 import android.content.Context
 import androidx.activity.compose.BackHandler
@@ -31,6 +33,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
+import com.chill.box.core.CampaignDifficulty
 import com.chill.box.core.cachedBoard
 import com.chill.box.core.rememberBoardLayer
 import androidx.compose.ui.Alignment
@@ -47,6 +50,9 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.chill.box.core.AppPalette
 import com.chill.box.core.GameTutorialDialog
+import com.chill.box.core.DuelPhase
+import com.chill.box.core.FoxMoves
+import com.chill.box.core.GameFoxy
 import com.chill.box.core.HubGame
 import com.chill.box.core.HubSettingsViewModel
 import com.chill.box.core.LocalAppPalette
@@ -65,6 +71,12 @@ import androidx.compose.ui.graphics.Path
 import com.chill.box.core.StudioBoosterSpec
 import com.chill.box.core.StudioBoosterDock
 import com.chill.box.core.ChillIconType
+import com.chill.box.core.CampaignDialogEvent
+import com.chill.box.core.CampaignDialogHost
+import com.chill.box.core.GameDeadlockDialog
+import com.chill.box.core.GameBackMenuDialog
+import com.chill.box.core.CampaignProgressStore
+import com.chill.box.core.CampaignTrack
 import com.chill.box.core.MascotDialogTitle
 import com.chill.box.core.MascotPose
 import androidx.compose.ui.graphics.Color
@@ -80,18 +92,14 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.window.DialogProperties
-import com.chill.box.core.TactileSecondaryButton
 import com.chill.box.core.TabletDialogModifier
 import com.chill.box.core.TabletDualStatCard
 import com.chill.box.core.TabletStatusBox
 import com.chill.box.core.computeWindowLayout
 import com.chill.box.core.drawShockwaveBurst
-import com.chill.box.core.drawStyledArcadeBlock
 import com.chill.box.core.drawStyledBoardFrame
-import com.chill.box.core.drawStyledWell
 import com.chill.box.core.ChillMotion
 import com.chill.box.core.DEADLOCK_TITLE
-import com.chill.box.core.DEADLOCK_MESSAGE
 import com.chill.box.core.DuelOpponentHudBar
 import com.chill.box.core.TileColor
 import com.chill.box.core.t
@@ -155,6 +163,7 @@ data class BlockBlastUiState(
     val classicBestScore: Int = 0,
     val classicCurrentScore: Int = 0,
     val digLevel: Int = 1,
+    val menuDigLevel: Int = 1,
     val gemCells: Set<Int> = emptySet(),
     val isLevelCompleted: Boolean = false,
     val board: List<TileColor?> = List(GRID_SIZE * GRID_SIZE) { null },
@@ -175,7 +184,11 @@ data class BlockBlastUiState(
     val refreshCount: Int = 3,
     val zapRowCount: Int = 3,
     val activeBooster: BlockBooster? = null,
-    val statusBanner: String? = null
+    val statusBanner: String? = null,
+    val campaignDialog: CampaignDialogEvent? = null,
+    val nextCampaignLevel: Int? = null,
+    val pendingCampaignEvent: CampaignDialogEvent? = null,
+    val inSkippedCleanup: Boolean = false
 )
 
 private object BlockShapes {
@@ -231,6 +244,8 @@ class BlockBlastViewModel(app: Application) : AndroidViewModel(app) {
     private val undoStack = ArrayDeque<BlockUndoSnapshot>()
     private var nextFxId = 1L
     private var duelRng: Random? = null
+    private val digCampaign = CampaignProgressStore(prefs, CampaignTrack.BLOCK_BLAST_DIG)
+    private var attemptFailRecorded = false
 
     init {
         refreshMenuStats()
@@ -241,31 +256,44 @@ class BlockBlastViewModel(app: Application) : AndroidViewModel(app) {
             st.copy(
                 classicBestScore = prefs.getInt("best_score", 0),
                 classicCurrentScore = prefs.getInt("score", 0),
-                digLevel = prefs.getInt("dig_level", 1).coerceAtLeast(1)
+                menuDigLevel = prefs.getInt("dig_level", 1).coerceAtLeast(1)
             )
         }
     }
 
     fun selectMode(mode: BlockBlastMode) {
+        duelRng = null
         undoStack.clear()
         if (!restoreSession(mode)) {
             if (mode == BlockBlastMode.DIG_GEMS) {
-                startDigLevel(prefs.getInt("dig_level", 1).coerceAtLeast(1))
+                startDigLevel(prefs.getInt("dig_level", 1).coerceIn(1, digCampaign.totalLevels()))
             } else {
                 startNewGame(BlockBlastMode.CLASSIC)
+            }
+        }
+        if (mode == BlockBlastMode.DIG_GEMS) {
+            val openEv = digCampaign.onModeOpened(_uiState.value.digLevel)
+            val snap = digCampaign.read()
+            _uiState.update {
+                it.copy(
+                    campaignDialog = openEv,
+                    inSkippedCleanup = snap.inSkippedCleanup
+                )
             }
         }
     }
 
     fun startDigLevel(level: Int) {
         undoStack.clear()
-        val lvl = level.coerceAtLeast(1)
+        attemptFailRecorded = false
+        val lvl = level.coerceIn(1, digCampaign.totalLevels())
         val (board, gems) = generateDigBoard(lvl)
         _uiState.value = BlockBlastUiState(
             mode = BlockBlastMode.DIG_GEMS,
             classicBestScore = prefs.getInt("best_score", 0),
             classicCurrentScore = prefs.getInt("score", 0),
             digLevel = lvl,
+            menuDigLevel = lvl,
             gemCells = gems,
             isLevelCompleted = false,
             board = board,
@@ -284,13 +312,79 @@ class BlockBlastViewModel(app: Application) : AndroidViewModel(app) {
             refreshCount = prefs.getInt("b_refresh", _uiState.value.refreshCount.coerceAtLeast(3)),
             zapRowCount = prefs.getInt("b_zap", _uiState.value.zapRowCount.coerceAtLeast(3)),
             activeBooster = null,
-            statusBanner = null
+            statusBanner = null,
+            campaignDialog = null,
+            nextCampaignLevel = null,
+            pendingCampaignEvent = null,
+            inSkippedCleanup = digCampaign.read().inSkippedCleanup
         )
         saveSession()
     }
 
     fun nextDigLevel() {
-        startDigLevel(_uiState.value.digLevel + 1)
+        val st = _uiState.value
+        val pendingEv = st.pendingCampaignEvent
+        if (pendingEv != null) {
+            _uiState.update {
+                it.copy(
+                    isLevelCompleted = false,
+                    pendingCampaignEvent = null,
+                    campaignDialog = pendingEv
+                )
+            }
+            return
+        }
+        val target = st.nextCampaignLevel ?: (st.digLevel + 1).coerceAtMost(digCampaign.totalLevels())
+        startDigLevel(target)
+    }
+
+    fun acceptDigSkip() {
+        val curLvl = _uiState.value.digLevel
+        val (nextLvl, revealEv) = digCampaign.acceptSkipLevel(curLvl)
+        if (revealEv != null) {
+            _uiState.update {
+                it.copy(
+                    isGameOver = false,
+                    campaignDialog = revealEv,
+                    inSkippedCleanup = true
+                )
+            }
+            prefs.edit().putInt("dig_level", nextLvl).putString("dig_gems", "").apply()
+            refreshMenuStats()
+        } else {
+            startDigLevel(nextLvl)
+        }
+    }
+
+    fun declineDigSkip() {
+        val curLvl = _uiState.value.digLevel
+        digCampaign.declineSkipOffer(curLvl)
+        _uiState.update { it.copy(campaignDialog = null) }
+        startDigLevel(curLvl)
+    }
+
+    fun startSkippedDigLevel(level: Int) {
+        _uiState.update { it.copy(campaignDialog = null) }
+        startDigLevel(level)
+    }
+
+    fun acceptNewDigLevels(resumeLevel: Int) {
+        val target = resumeLevel.coerceIn(1, digCampaign.totalLevels())
+        _uiState.update { it.copy(campaignDialog = null) }
+        if (target != _uiState.value.digLevel || _uiState.value.isLevelCompleted) {
+            startDigLevel(target)
+        }
+    }
+
+    fun dismissGameOverForBooster() {
+        _uiState.update { it.copy(isGameOver = false, isTrueDeadlock = false) }
+        showTempBanner(t("⚡ Выбери бустер снизу!", "⚡ Pick a booster below!"))
+    }
+
+    fun replayDigFromStart() {
+        digCampaign.resetForReplayFromLevel1()
+        _uiState.update { it.copy(campaignDialog = null, pendingCampaignEvent = null, nextCampaignLevel = null) }
+        startDigLevel(1)
     }
 
     fun startDuel(seed: Long) {
@@ -323,9 +417,19 @@ class BlockBlastViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun startNewGame(modeOverride: BlockBlastMode = _uiState.value.mode) {
+        val wasDuel = duelRng != null
         duelRng = null
         if (modeOverride == BlockBlastMode.DIG_GEMS) {
-            startDigLevel(_uiState.value.digLevel)
+            val st = _uiState.value
+            if (!wasDuel && !st.isLevelCompleted && !attemptFailRecorded) {
+                attemptFailRecorded = true
+                val offer = digCampaign.recordFailedAttempt(st.digLevel)
+                if (offer != null) {
+                    _uiState.update { it.copy(campaignDialog = offer) }
+                    return
+                }
+            }
+            startDigLevel(st.digLevel)
             return
         }
         undoStack.clear()
@@ -335,7 +439,7 @@ class BlockBlastViewModel(app: Application) : AndroidViewModel(app) {
             mode = BlockBlastMode.CLASSIC,
             classicBestScore = best,
             classicCurrentScore = 0,
-            digLevel = prefs.getInt("dig_level", 1).coerceAtLeast(1),
+            menuDigLevel = prefs.getInt("dig_level", 1).coerceAtLeast(1),
             gemCells = emptySet(),
             isLevelCompleted = false,
             board = emptyBoard,
@@ -361,34 +465,30 @@ class BlockBlastViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun generateDigBoard(level: Int): Pair<List<TileColor?>, Set<Int>> {
         val board = MutableList<TileColor?>(GRID_SIZE * GRID_SIZE) { null }
-        val gemCount = (5 + level).coerceIn(6, 15)
-        val clutterCount = (8 + level * 2).coerceIn(10, 22)
+        val difficulty = CampaignDifficulty.blockDig(level)
         val palette = listOf(TileColor.COCOA, TileColor.CLAY, TileColor.INDIGO, TileColor.POWDER_BLUE, TileColor.LAVENDER)
-        val candidateSlots = buildList {
-            for (r in 1 until GRID_SIZE) {
-                for (c in 0 until GRID_SIZE) add(r * GRID_SIZE + c)
-            }
-        }.shuffled(Random)
-        val chosen = candidateSlots.take((gemCount + clutterCount).coerceAtMost(36))
-        val gems = HashSet<Int>()
-        chosen.forEachIndexed { i, idx ->
-            board[idx] = if (i < gemCount) TileColor.POWDER_BLUE else palette[i % palette.size]
-            if (i < gemCount) gems.add(idx)
+        val slots = (GRID_SIZE until board.size).shuffled(Random)
+        val gemSlots = if (level <= 16) slots.filter { it / GRID_SIZE in 5..7 } else slots
+        val gems = linkedSetOf<Int>()
+        val rowFill = IntArray(GRID_SIZE)
+        val columnFill = IntArray(GRID_SIZE)
+        fun place(i: Int, color: TileColor): Boolean {
+            val row = i / GRID_SIZE
+            val col = i % GRID_SIZE
+            if (board[i] != null || rowFill[row] >= GRID_SIZE - 1 || columnFill[col] >= GRID_SIZE - 1) return false
+            board[i] = color
+            rowFill[row]++
+            columnFill[col]++
+            return true
         }
-        // Guarantee no pre-filled complete row or col
-        for (r in 0 until GRID_SIZE) {
-            if ((0 until GRID_SIZE).all { c -> board[r * GRID_SIZE + c] != null }) {
-                val dropIdx = r * GRID_SIZE + Random.nextInt(GRID_SIZE)
-                board[dropIdx] = null
-                gems.remove(dropIdx)
-            }
+        for (i in gemSlots) {
+            if (gems.size == difficulty.gems) break
+            if (place(i, TileColor.POWDER_BLUE)) gems.add(i)
         }
-        for (c in 0 until GRID_SIZE) {
-            if ((0 until GRID_SIZE).all { r -> board[r * GRID_SIZE + c] != null }) {
-                val dropIdx = Random.nextInt(GRID_SIZE) * GRID_SIZE + c
-                board[dropIdx] = null
-                gems.remove(dropIdx)
-            }
+        var rubble = 0
+        for (i in slots) {
+            if (rubble == difficulty.rubble) break
+            if (place(i, palette[rubble % palette.size])) rubble++
         }
         return board to gems
     }
@@ -418,13 +518,17 @@ class BlockBlastViewModel(app: Application) : AndroidViewModel(app) {
         when (type) {
             BlockBooster.REFRESH_TRAY -> {
                 val useFree = cur.refreshCount > 0
-                if (!useFree && !hubVm.trySpendStars(100)) {
+                if (!useFree && !hubVm.trySpendStars(StarEconomy.BASIC)) {
                     hubVm.playBlockedBump()
-                    showTempBanner(t("Подкопим? Нужно 100 ⭐", "Let’s save up! Need 100 ⭐"))
+                    showTempBanner(t("Подкопим? Нужно ${StarEconomy.BASIC} ⭐", "Let’s save up! Need ${StarEconomy.BASIC} ⭐"))
                     return
                 }
                 val freshTray = generateFairTray(cur.board)
                 val over = !hasAnyValidMove(freshTray, cur.board)
+                val skipOffer = if (over && duelRng == null && cur.mode == BlockBlastMode.DIG_GEMS && !attemptFailRecorded) {
+                    attemptFailRecorded = true
+                    digCampaign.recordFailedAttempt(cur.digLevel)
+                } else null
                 hubVm.playClearPop()
                 _uiState.update { st ->
                     st.copy(
@@ -433,6 +537,7 @@ class BlockBlastViewModel(app: Application) : AndroidViewModel(app) {
                         activeBooster = null,
                         isGameOver = over,
                         isTrueDeadlock = over,
+                        campaignDialog = skipOffer ?: st.campaignDialog,
                         refreshCount = if (useFree) st.refreshCount - 1 else st.refreshCount,
                         statusBanner = t("🌀 Лови новые фигуры!", "🌀 Catch! New pieces!")
                     )
@@ -443,23 +548,23 @@ class BlockBlastViewModel(app: Application) : AndroidViewModel(app) {
             BlockBooster.HAMMER_3X3 -> {
                 if (cur.activeBooster == BlockBooster.HAMMER_3X3) {
                     _uiState.update { it.copy(activeBooster = null) }
-                } else if (cur.hammerCount > 0 || hubVm.stars.value >= 150) {
+                } else if (cur.hammerCount > 0 || hubVm.stars.value >= StarEconomy.AREA) {
                     hubVm.playButtonClick()
                     _uiState.update { it.copy(activeBooster = BlockBooster.HAMMER_3X3, isGameOver = false) }
                 } else {
                     hubVm.playBlockedBump()
-                    showTempBanner(t("Подкопим? Нужно 150 ⭐", "Let’s save up! Need 150 ⭐"))
+                    showTempBanner(t("Подкопим? Нужно ${StarEconomy.AREA} ⭐", "Let’s save up! Need ${StarEconomy.AREA} ⭐"))
                 }
             }
             BlockBooster.ZAP_ROW -> {
                 if (cur.activeBooster == BlockBooster.ZAP_ROW) {
                     _uiState.update { it.copy(activeBooster = null) }
-                } else if (cur.zapRowCount > 0 || hubVm.stars.value >= 180) {
+                } else if (cur.zapRowCount > 0 || hubVm.stars.value >= StarEconomy.LINE) {
                     hubVm.playButtonClick()
                     _uiState.update { it.copy(activeBooster = BlockBooster.ZAP_ROW, isGameOver = false) }
                 } else {
                     hubVm.playBlockedBump()
-                    showTempBanner(t("Подкопим? Нужно 180 ⭐", "Let’s save up! Need 180 ⭐"))
+                    showTempBanner(t("Подкопим? Нужно ${StarEconomy.LINE} ⭐", "Let’s save up! Need ${StarEconomy.LINE} ⭐"))
                 }
             }
         }
@@ -498,7 +603,7 @@ class BlockBlastViewModel(app: Application) : AndroidViewModel(app) {
             hubVm.playBlockedBump()
             return false
         }
-        val price = if (armed == BlockBooster.HAMMER_3X3) 150 else 180
+        val price = if (armed == BlockBooster.HAMMER_3X3) StarEconomy.AREA else StarEconomy.LINE
         val useFree = if (armed == BlockBooster.HAMMER_3X3) cur.hammerCount > 0 else cur.zapRowCount > 0
         if (!useFree && !hubVm.trySpendStars(price)) {
             hubVm.playBlockedBump()
@@ -522,7 +627,16 @@ class BlockBlastViewModel(app: Application) : AndroidViewModel(app) {
             nextGems.remove(idx)
         }
         val digWon = cur.mode == BlockBlastMode.DIG_GEMS && nextGems.isEmpty()
-        if (digWon) hubVm.addStars(45)
+        if (digWon) hubVm.addStars(StarEconomy.BLOCK_DIG)
+        val digPlan = if (digWon && duelRng == null) {
+            attemptFailRecorded = false
+            digCampaign.onLevelCompleted(cur.digLevel)
+        } else null
+        val overAfterBooster = !digWon && !hasAnyValidMove(cur.tray, nextBoard)
+        val skipOffer = if (overAfterBooster && duelRng == null && cur.mode == BlockBlastMode.DIG_GEMS && !attemptFailRecorded) {
+            attemptFailRecorded = true
+            digCampaign.recordFailedAttempt(cur.digLevel)
+        } else null
         val gained = filled.size * 5
         val newScore = cur.score + gained
         val newBest = maxOf(cur.bestScore, newScore)
@@ -534,10 +648,14 @@ class BlockBlastViewModel(app: Application) : AndroidViewModel(app) {
                 board = nextBoard,
                 gemCells = nextGems,
                 isLevelCompleted = digWon,
+                nextCampaignLevel = digPlan?.nextLevel,
+                pendingCampaignEvent = digPlan?.event,
+                inSkippedCleanup = if (cur.mode == BlockBlastMode.DIG_GEMS) digCampaign.read().inSkippedCleanup else st.inSkippedCleanup,
+                campaignDialog = skipOffer ?: st.campaignDialog,
                 score = newScore,
                 bestScore = newBest,
                 canUndo = undoStack.isNotEmpty(),
-                isGameOver = !digWon && !hasAnyValidMove(st.tray, nextBoard),
+                isGameOver = overAfterBooster,
                 isTrueDeadlock = false,
                 activeBooster = null,
                 hammerCount = if (armed == BlockBooster.HAMMER_3X3 && useFree) st.hammerCount - 1 else st.hammerCount,
@@ -633,7 +751,7 @@ class BlockBlastViewModel(app: Application) : AndroidViewModel(app) {
             0
         }
         val gained = piece.cells.size + linePoints
-        if (linesCleared > 0) hubVm.addStars(linesCleared * 8 + newCombo * 3)
+        if (linesCleared > 0) hubVm.addStars(linesCleared * 2 + (newCombo - 1).coerceIn(0, 3))
         val newScore = cur.score + gained
         val newBest = maxOf(cur.bestScore, newScore)
 
@@ -652,18 +770,30 @@ class BlockBlastViewModel(app: Application) : AndroidViewModel(app) {
         }
 
         when {
-            digWon -> { hubVm.playVictoryChime(); hubVm.addStars(45) }
+            digWon -> { hubVm.playVictoryChime(); hubVm.addStars(StarEconomy.BLOCK_DIG) }
             gameOver -> hubVm.playDeadlock()
             linesCleared >= 3 -> hubVm.playVictoryChime()
             linesCleared > 0 -> hubVm.playClearPop()
             else -> hubVm.playPlaceThud()
         }
+        val digPlan = if (digWon && duelRng == null) {
+            attemptFailRecorded = false
+            digCampaign.onLevelCompleted(cur.digLevel)
+        } else null
+        val skipOffer = if (gameOver && duelRng == null && cur.mode == BlockBlastMode.DIG_GEMS && !attemptFailRecorded) {
+            attemptFailRecorded = true
+            digCampaign.recordFailedAttempt(cur.digLevel)
+        } else null
 
         _uiState.update { st ->
             st.copy(
                 board = nextBoard,
                 gemCells = nextGems,
                 isLevelCompleted = digWon,
+                nextCampaignLevel = digPlan?.nextLevel,
+                pendingCampaignEvent = digPlan?.event,
+                inSkippedCleanup = if (cur.mode == BlockBlastMode.DIG_GEMS) digCampaign.read().inSkippedCleanup else st.inSkippedCleanup,
+                campaignDialog = skipOffer ?: st.campaignDialog,
                 tray = finalTray,
                 score = newScore,
                 bestScore = newBest,
@@ -680,6 +810,8 @@ class BlockBlastViewModel(app: Application) : AndroidViewModel(app) {
                 statusBanner = banner
             )
         }
+
+        if (!digWon && !gameOver) hubVm.foxPraise.offer(FoxMoves.blocks(linesCleared, newCombo))
 
         if (fxToAdd.isNotEmpty()) {
             val ids = fxToAdd.map { it.id }.toSet()
@@ -762,6 +894,7 @@ class BlockBlastViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun saveSession() {
+        if (duelRng != null) return
         val st = _uiState.value
         val pfx = st.mode.prefPrefix
         val boardStr = st.board.joinToString(",") { it?.ordinal?.toString() ?: "-" }
@@ -778,7 +911,12 @@ class BlockBlastViewModel(app: Application) : AndroidViewModel(app) {
             .putInt("b_refresh", st.refreshCount)
             .putInt("b_zap", st.zapRowCount)
         if (st.mode == BlockBlastMode.DIG_GEMS) {
-            editor.putInt("dig_level", if (st.isLevelCompleted) st.digLevel + 1 else st.digLevel)
+            val savedLvl = if (st.isLevelCompleted) {
+                st.nextCampaignLevel ?: st.digLevel
+            } else {
+                st.digLevel
+            }
+            editor.putInt("dig_level", savedLvl.coerceIn(1, digCampaign.totalLevels()))
             editor.putString("dig_gems", if (st.isLevelCompleted) "" else st.gemCells.joinToString(","))
         }
         editor.apply()
@@ -827,6 +965,7 @@ class BlockBlastViewModel(app: Application) : AndroidViewModel(app) {
                 classicBestScore = prefs.getInt("best_score", 0),
                 classicCurrentScore = prefs.getInt("score", 0),
                 digLevel = digLvl,
+                menuDigLevel = digLvl,
                 gemCells = gems,
                 isLevelCompleted = false,
                 board = board,
@@ -901,9 +1040,9 @@ fun BlockBlastHost(
             ),
             challengeMode = StudioModeCardSpec(
                 title = tr("Раскопки 8×8", "Gem Dig 8×8"),
-                badge = tr("УРОВНИ +45 ⭐", "LEVELS +45 ⭐"),
+                badge = tr("УРОВНИ +${StarEconomy.BLOCK_DIG} ⭐", "LEVELS +${StarEconomy.BLOCK_DIG} ⭐"),
                 subtitle = tr("На поле зарыты кристаллы! Сжигай линии с кристаллами, чтобы пройти уровень.", "Gems are buried on the grid! Clear lines containing gems to win."),
-                statusText = tr("Уровень ${state.digLevel}", "Level ${state.digLevel}"),
+                statusText = tr("Уровень ${state.menuDigLevel}", "Level ${state.menuDigLevel}"),
                 icon = ChillIconType.GEM,
                 isChallenge = true,
                 onClick = {
@@ -926,8 +1065,17 @@ fun BlockBlastHost(
         }
     }
 
+    var showBackMenu by rememberSaveable { mutableStateOf(false) }
     BackHandler(enabled = true) {
-        if (isDuel) { onExitToHub() } else { vm.saveSession(); inModeMenu = true }
+        when {
+            isDuel -> onExitToHub()
+            showSettings -> showSettings = false
+            showAbout -> showAbout = false
+            showTutorial -> showTutorial = false
+            showBackMenu -> showBackMenu = false
+            !state.isGameOver && !state.isLevelCompleted && state.campaignDialog == null -> showBackMenu = true
+            else -> { vm.saveSession(); inModeMenu = true }
+        }
     }
 
     var draggingSlot by remember { mutableStateOf<Int?>(null) }
@@ -994,19 +1142,19 @@ fun BlockBlastHost(
             val latestIsSplit by rememberUpdatedState(isLandscapeSplit)
 
             val interactiveCanvas: @Composable (Modifier, Boolean) -> Unit = { mod, fullScreenSplit ->
+                val activePiece = draggingSlot?.let { state.tray.getOrNull(it) }
+                val activeAnchor = hoverAnchor
+                val (previewRows,previewCols) = remember(state.board,activePiece,activeAnchor) {
+                    if (activePiece!=null && activeAnchor!=null)
+                        vm.previewClearingLines(activePiece,activeAnchor.first,activeAnchor.second)
+                    else emptySet<Int>() to emptySet<Int>()
+                }
+                val cellsLayer = rememberBoardLayer(palette,fullScreenSplit,leftInsetPx,topInsetPx,
+                    rightInsetPx,bottomInsetPx,state.board,state.gemCells,state.mode,previewRows,previewCols)
                 val backgroundLayer = rememberBoardLayer(palette, fullScreenSplit, leftInsetPx, topInsetPx, rightInsetPx, bottomInsetPx)
-                val clearBloomT = if (state.lastClearStartNanos > 0L && palette.useShaders) {
-                    val start = state.lastClearStartNanos
-                    remember(start) {
-                        androidx.compose.runtime.derivedStateOf {
-                            val p = ((frameTimeNanos - start) / 420_000_000f).coerceIn(0f, 1f)
-                            (1f - p) * (1f - p)
-                        }
-                    }.value
-                } else 0f
                 Canvas(
                     modifier = mod
-                        .studioComboBloomShader(enabled = palette.useShaders, intensity = clearBloomT)
+                        .studioComboBloomShader(palette.useShaders, state.lastClearStartNanos) { frameTimeNanos }
                         .pointerInput(fullScreenSplit) {
                         val liftPx = (if (fullScreenSplit) 56f else 74f) * this.density
 
@@ -1145,60 +1293,69 @@ fun BlockBlastHost(
                             palette = palette,
                             cartoonCornerDp = 22f
                         )
+                        if (!palette.isHighContrast) {
+                            val wellCorner = palette.cornerPx(10f, density)
+                            val slotWidth = layout.traySlotW * .87f
+                            val slotHeight = layout.traySlotH * .86f
+                            for (center in layout.trayCenters) {
+                                val origin = Offset(center.x - slotWidth / 2, center.y - slotHeight / 2)
+                                val slotSize = Size(slotWidth, slotHeight)
+                                drawRoundRect(palette.recessedFill.copy(alpha = .77f), origin, slotSize, wellCorner)
+                                drawRoundRect(palette.border.copy(alpha = .38f), origin, slotSize, wellCorner,
+                                    style = Stroke(density.coerceAtLeast(1f)))
+                            }
+                        }
                     }
 
-                    val activePiece = draggingSlot?.let { state.tray.getOrNull(it) }
-                    val activeAnchor = hoverAnchor
-                    val (previewRows, previewCols) = if (activePiece != null && activeAnchor != null) {
-                        vm.previewClearingLines(activePiece, activeAnchor.first, activeAnchor.second)
-                    } else {
-                        emptySet<Int>() to emptySet()
-                    }
+                    fun DrawScope.paintCells(bouncing:Boolean) {
+                        // 1. Draw 8x8 grid slots + filled blocks
+                        for (r in 0 until GRID_SIZE) {
+                            for (c in 0 until GRID_SIZE) {
+                                val x = layout.boardLeft + c * cell + gap / 2f
+                                val y = layout.boardTop + r * cell + gap / 2f
+                                val s = cell - gap
+                                val tileColor = state.board[r * GRID_SIZE + c]
+                                val inPreviewClear = r in previewRows || c in previewCols
 
-                    // 1. Draw 8x8 grid slots + filled blocks
-                    for (r in 0 until GRID_SIZE) {
-                        for (c in 0 until GRID_SIZE) {
-                            val x = layout.boardLeft + c * cell + gap / 2f
-                            val y = layout.boardTop + r * cell + gap / 2f
-                            val s = cell - gap
-                            val tileColor = state.board[r * GRID_SIZE + c]
-                            val inPreviewClear = r in previewRows || c in previewCols
-
-                            if (tileColor == null) {
-                                drawStyledWell(x, y, s, palette)
-                            } else {
-                                val placeBounce = if ((c to r) in state.lastPlacedCells && state.lastPlaceNanos > 0L) {
-                                    val pt = ((frameTimeNanos - state.lastPlaceNanos) / 210_000_000f).coerceIn(0f, 1f)
-                                    if (pt < 1f) 1f + ChillMotion.dampedBounce(pt, frequency = 1.6, decay = 5.0) * 0.14f else 1f
+                                if (tileColor == null) {
+                                    drawBlockBlastWell(x, y, s, palette)
                                 } else {
-                                    1f
-                                }
-                                val ds = s * placeBounce
-                                drawStyledBlockCell(
-                                    x = x + (s - ds) / 2f,
-                                    y = y + (s - ds) / 2f,
-                                    size = ds,
-                                    color = tileColor,
-                                    palette = palette,
-                                    alpha = 1f,
-                                    highlight = inPreviewClear
-                                )
-                                if (state.mode == BlockBlastMode.DIG_GEMS && (r * GRID_SIZE + c) in state.gemCells) {
-                                    val gcx = x + s / 2f
-                                    val gcy = y + s * (if (palette.isRetro) 0.50f else 0.45f)
-                                    val gr = ds * 0.29f
-                                    gemPath.rewind()
-                                    gemPath.moveTo(gcx, gcy - gr * 1.08f)
-                                    gemPath.lineTo(gcx + gr, gcy)
-                                    gemPath.lineTo(gcx, gcy + gr * 1.08f)
-                                    gemPath.lineTo(gcx - gr, gcy)
-                                    gemPath.close()
-                                    drawPath(gemPath, color = Color(0xFFFFEA00))
-                                    drawPath(gemPath, color = Color.White, style = Stroke(width = 2.0f))
+                                    val placeBounce = if (bouncing && (c to r) in state.lastPlacedCells) {
+                                        val pt = ((frameTimeNanos - state.lastPlaceNanos) / 210_000_000f).coerceIn(0f, 1f)
+                                        if (pt < 1f) 1f + ChillMotion.dampedBounce(pt, frequency = 1.6, decay = 5.0) * 0.14f else 1f
+                                    } else {
+                                        1f
+                                    }
+                                    val ds = s * placeBounce
+                                    drawStyledBlockCell(
+                                        x = x + (s - ds) / 2f,
+                                        y = y + (s - ds) / 2f,
+                                        size = ds,
+                                        color = tileColor,
+                                        palette = palette,
+                                        alpha = 1f,
+                                        highlight = inPreviewClear
+                                    )
+                                    if (state.mode == BlockBlastMode.DIG_GEMS && (r * GRID_SIZE + c) in state.gemCells) {
+                                        val gcx = x + s / 2f
+                                        val gcy = y + s * (if (palette.isRetro) 0.50f else 0.45f)
+                                        val gr = ds * 0.29f
+                                        gemPath.rewind()
+                                        gemPath.moveTo(gcx, gcy - gr * 1.08f)
+                                        gemPath.lineTo(gcx + gr, gcy)
+                                        gemPath.lineTo(gcx, gcy + gr * 1.08f)
+                                        gemPath.lineTo(gcx - gr, gcy)
+                                        gemPath.close()
+                                        drawPath(gemPath, color = Color(0xFFFFEA00))
+                                        drawPath(gemPath, color = Color.White, style = Stroke(width = 2.0f))
+                                    }
                                 }
                             }
                         }
                     }
+                    if (state.lastPlaceNanos>0L && frameTimeNanos-state.lastPlaceNanos<210_000_000L)
+                        paintCells(true)
+                    else cachedBoard(cellsLayer) { paintCells(false) }
 
                     // 2. Ghost preview of dragged piece on board
                     if (activePiece != null && activeAnchor != null) {
@@ -1368,25 +1525,25 @@ fun BlockBlastHost(
             val bbBoosters = listOf(
                 StudioBoosterSpec(
                     icon = ChillIconType.HAMMER,
-                    title = tr("Сброс 3×3", "Clear 3×3"),
+                    title = tr("Очистить 3×3", "Clear 3×3"),
                     count = state.hammerCount,
-                    price = 150,
+                    price = StarEconomy.AREA,
                     active = state.activeBooster == BlockBooster.HAMMER_3X3,
                     onClick = { vm.onBoosterClicked(BlockBooster.HAMMER_3X3, hubVm) }
                 ),
                 StudioBoosterSpec(
                     icon = ChillIconType.REFRESH_TRAY,
-                    title = tr("Новые", "Refresh"),
+                    title = tr("Новые фигуры", "New pieces"),
                     count = state.refreshCount,
-                    price = 100,
+                    price = StarEconomy.BASIC,
                     active = false,
                     onClick = { vm.onBoosterClicked(BlockBooster.REFRESH_TRAY, hubVm) }
                 ),
                 StudioBoosterSpec(
                     icon = ChillIconType.LINE_ZAP,
-                    title = tr("Сжечь ряд", "Zap Row"),
+                    title = tr("Очистить ряд", "Clear row"),
                     count = state.zapRowCount,
-                    price = 180,
+                    price = StarEconomy.LINE,
                     active = state.activeBooster == BlockBooster.ZAP_ROW,
                     onClick = { vm.onBoosterClicked(BlockBooster.ZAP_ROW, hubVm) }
                 )
@@ -1428,12 +1585,6 @@ fun BlockBlastHost(
                         SharedIconButton(label = "←", buttonSize = btnSz) {
                             if (isDuel) { onExitToHub() } else { vm.saveSession(); inModeMenu = true }
                         }
-                        SharedIconButton(
-                            label = "↩",
-                            enabled = state.canUndo,
-                            buttonSize = btnSz,
-                            onClick = { vm.undo(hubVm) }
-                        )
                         if (ultraCompactH) {
                             SharedIconButton(
                                 label = "🔄",
@@ -1488,9 +1639,6 @@ fun BlockBlastHost(
                             if (isDuel) { onExitToHub() } else { vm.saveSession(); inModeMenu = true }
                         },
                         onOpenSettings = { showSettings = true },
-                        actionIconLabel = "↩",
-                        actionEnabled = state.canUndo,
-                        onActionClick = { vm.undo(hubVm) },
                         modifier = Modifier.widthIn(max = maxContentW)
                     )
 
@@ -1537,8 +1685,17 @@ fun BlockBlastHost(
                 }
             }
 
+            if (hubSettings.isMascotWidgetVisible && !showSettings && !showAbout && !showTutorial &&
+                (!isDuel || duelState.phase == DuelPhase.PLAYING) &&
+                !state.isLevelCompleted && !state.isGameOver
+            ) {
+                GameFoxy(hubVm, HubGame.BLOCK_BLAST)
+            }
+
             VictoryConfettiOverlay(active = state.isLevelCompleted)
-            if (state.isLevelCompleted && !isDuel) {
+            if (state.isLevelCompleted && state.campaignDialog == null && !isDuel) {
+                val hasPending = state.pendingCampaignEvent != null
+                val nextNum = state.nextCampaignLevel ?: (state.digLevel + 1)
                 AlertDialog(
                     onDismissRequest = {},
                     properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
@@ -1548,10 +1705,10 @@ fun BlockBlastHost(
                     textContentColor = palette.textPrimary,
                     shape = palette.shape(28.dp),
                     title = { MascotDialogTitle(pose = MascotPose.NEXT_LEVEL, title = tr("Уровень ${state.digLevel} позади!", "Level ${state.digLevel} cleared!"), subtitle = tr("Вот это у тебя чутьё!", "You’ve got a nose for treasure!"), mascotSize = 78.dp) },
-                    text = { Text(tr("Все кристаллы нашлись! Я даже лапы не успел испачкать. В копилку +45 ⭐.", "Every gem’s accounted for! I didn’t even get my paws dirty. +45 ⭐ in the bank."), fontSize = 16.sp) },
+                    text = { Text(tr("Все кристаллы нашлись! Я даже лапы не успел испачкать. В копилку +${StarEconomy.BLOCK_DIG} ⭐.", "Every gem’s accounted for! I didn’t even get my paws dirty. +${StarEconomy.BLOCK_DIG} ⭐ in the bank."), fontSize = 16.sp) },
                     confirmButton = {
                         TactilePrimaryButton(
-                            text = tr("Уровень ${state.digLevel + 1}", "Level ${state.digLevel + 1}"),
+                            text = if (hasPending) tr("Далее →", "Continue →") else tr("Уровень $nextNum", "Level $nextNum"),
                             onClick = vm::nextDigLevel,
                             modifier = Modifier.widthIn(min = 148.dp)
                         )
@@ -1559,46 +1716,46 @@ fun BlockBlastHost(
                 )
             }
 
-            if (state.isGameOver && !isDuel) {
-                val deadlock = state.isTrueDeadlock || !state.canUndo
-                AlertDialog(
-                    onDismissRequest = {},
-                    properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
-                    modifier = TabletDialogModifier(),
-                    containerColor = palette.surface,
-                    titleContentColor = palette.textPrimary,
-                    textContentColor = palette.textPrimary,
-                    shape = palette.shape(28.dp),
-                    title = { MascotDialogTitle(pose = MascotPose.TRY_AGAIN, title = if (deadlock) DEADLOCK_TITLE else tr("Фигуры не помещаются", "Nothing fits!"), subtitle = tr("Я рядом!", "I’m right here!"), mascotSize = 76.dp) },
-                    text = {
-                        Text(
-                            text = if (deadlock) {
-                                tr("$DEADLOCK_MESSAGE\n\nСчёт: ${state.score} • Рекорд: ${state.bestScore}.", "$DEADLOCK_MESSAGE\n\nScore: ${state.score} • Best: ${state.bestScore}.")
-                            } else {
-                                tr("Счёт — ${state.score}. Рекорд — ${state.bestScore}.\nВернём последний ход или разложим фигуры заново?", "Score • ${state.score}   Best • ${state.bestScore}\nUndo that last move or start with a fresh board?")
-                            },
-                            fontSize = 16.sp,
-                            lineHeight = 22.sp
-                        )
+            if (!isDuel && state.mode == BlockBlastMode.DIG_GEMS) {
+                CampaignDialogHost(
+                    event = state.campaignDialog,
+                    track = CampaignTrack.BLOCK_BLAST_DIG,
+                    onAcceptSkip = vm::acceptDigSkip,
+                    onDeclineSkip = vm::declineDigSkip,
+                    onStartSkippedCleanup = vm::startSkippedDigLevel,
+                    onAcceptNewLevels = vm::acceptNewDigLevels,
+                    onReplayFromStart = vm::replayDigFromStart,
+                    onBackToMenu = { vm.saveSession(); inModeMenu = true }
+                )
+            }
+
+            if (state.isGameOver && state.campaignDialog == null && !isDuel) {
+                GameDeadlockDialog(
+                    title = tr("Фигуры не помещаются", "Nothing fits!"),
+                    subtitle = tr("Я рядом!", "I’m right here!"),
+                    message = tr(
+                        "Счёт — ${state.score} • Рекорд — ${state.bestScore}.\nМожно вернуться на поле и выбрать бустер, начать заново или выйти из игры.",
+                        "Score • ${state.score}   Best • ${state.bestScore}\nReturn to the board to pick a booster, restart, or exit the game."
+                    ),
+                    onUseBooster = vm::dismissGameOverForBooster,
+                    onRestart = { vm.startNewGame() },
+                    onExitGame = { vm.saveSession(); inModeMenu = true }
+                )
+            }
+
+            if (showBackMenu && !isDuel) {
+                GameBackMenuDialog(
+                    gameTitle = state.mode.title,
+                    onRestart = {
+                        showBackMenu = false
+                        vm.startNewGame()
                     },
-                    confirmButton = {
-                        TactilePrimaryButton(
-                            text = tr("Новая игра", "New Game"),
-                            onClick = { vm.startNewGame() },
-                            modifier = Modifier.widthIn(min = 140.dp)
-                        )
+                    onExitGame = {
+                        showBackMenu = false
+                        vm.saveSession()
+                        inModeMenu = true
                     },
-                    dismissButton = if (!deadlock) {
-                        {
-                            TactileSecondaryButton(
-                                text = tr("↩ Отменить", "↩ Undo"),
-                                compact = true,
-                                onClick = { vm.undo(hubVm) }
-                            )
-                        }
-                    } else {
-                        null
-                    }
+                    onDismiss = { showBackMenu = false }
                 )
             }
 
@@ -1796,10 +1953,10 @@ private fun DrawScope.drawStyledBlockCell(
     alpha: Float,
     highlight: Boolean
 ) {
-    drawStyledArcadeBlock(
+    drawBlockBlastPiece(
         x = x,
         y = y,
-        size = size,
+        side = size,
         color = color,
         palette = palette,
         alpha = alpha,
