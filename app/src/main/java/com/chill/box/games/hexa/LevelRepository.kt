@@ -103,7 +103,7 @@ object LevelRepository {
     }
 
     fun getLevel(levelNumber: Int, mode: HexGameMode): LevelConfig {
-        if (mode == HexGameMode.INFINITY) return buildInfinityBoard()
+        if (mode == HexGameMode.INFINITY) return infinityConfig(0)
         val original = buildClassicBoard(levelNumber)
         return if (original.number <= BASE_LEVELS) rebalanceCampaign(original) else original
     }
@@ -251,6 +251,18 @@ object LevelRepository {
         )
     }
 
+    private val infinityStages by lazy {
+        val start = buildInfinityBoard()
+        listOf(start, start.copy(availableColors = TileColor.entries.take(6), maxColorsPerStack = 3),
+            start.copy(availableColors = TileColor.entries.take(7), maxColorsPerStack = 3))
+    }
+
+    internal fun infinityConfig(score: Int): LevelConfig = infinityStages[when {
+        score < 5_000 -> 0
+        score < 15_000 -> 1
+        else -> 2
+    }]
+
     private fun buildInfinityBoard(): LevelConfig {
         val cells = LinkedHashMap<HexCoord, Int>(infinityGrid.size)
         for (coord in infinityGrid) {
@@ -260,11 +272,11 @@ object LevelRepository {
             number = 0,
             name = "Бесконечность",
             targetScore = Int.MAX_VALUE,
-            availableColors = TileColor.entries.toList(),
+            availableColors = TileColor.entries.take(5),
             cells = cells,
             minColorsInMixed = 2,
-            maxColorsPerStack = 4,
-            monochromeChance = 0.08f,
+            maxColorsPerStack = 2,
+            monochromeChance = 0.18f,
             maxTilesPerGroup = 4,
             starterStacksCount = 7
         )

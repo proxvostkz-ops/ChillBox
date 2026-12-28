@@ -8,6 +8,25 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class TownChromeTest {
+    @Test fun dockPreservesActionOrderAndPermissions() {
+        assertEquals(TownTool.entries.toList(), townTools(true,true))
+        assertEquals(TownTool.entries.filterNot { it == TownTool.LAND },townTools(true,false))
+        for (expand in listOf(false,true))
+            assertEquals(listOf(TownTool.HALL,TownTool.STATS,TownTool.CENTER),townTools(false,expand))
+    }
+
+    @Test fun dockRowsFitEvenWithLargerLabels() {
+        assertEquals(listOf(5),townDockRows(5,294,3,56))
+        assertEquals(listOf(3,2),townDockRows(5,294,3,85))
+        for (count in 3..5) for (width in listOf(254,294,334,386,574,774))
+            for (gap in listOf(3,5)) for (min in listOf(48,59,75,96,112,150)) {
+                val rows=townDockRows(count,width,gap,min)
+                assertEquals(count,rows.sum())
+                assertTrue(rows.max()-rows.min() <= 1)
+                assertTrue(rows.all { it*min+(it-1)*gap<=width })
+            }
+    }
+
     @Test fun readableTownControlsAcrossThemesAndStyles(){
         var count=0
         for(theme in GameTheme.entries)for(style in VisualStyle.entries){

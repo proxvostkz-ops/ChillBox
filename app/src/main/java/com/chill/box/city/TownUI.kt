@@ -31,7 +31,7 @@ internal fun Double.fmt()=String.format(java.util.Locale.ROOT,"%.1f",this)
 internal fun titleOf(id:Int,ru:Boolean)=when(id){
     0->t("Свободный участок","Empty lot")
     63->t("Ратуша","City Hall")
-    else->catalog[id-1].title(ru)
+    else->requireNotNull(townPlan(id)).title(ru)
 }
 
 @Composable internal fun Board(town:Town,modifier:Modifier,selected:Int=-1,ghost:Int=-1,reset:Int=0,onTile:(Int,Boolean)->Unit){
@@ -82,7 +82,7 @@ internal fun titleOf(id:Int,ru:Boolean)=when(id){
     }
 }
 
-@Composable fun TownRoot(hub:HubSettingsViewModel,exit:()->Unit){
+@Composable fun TownRoot(hub:HubSettingsViewModel,demoOnly:Boolean=false,exit:()->Unit){
     val store=hub.townStore
     val a=store.access
     val ctx=LocalContext.current
@@ -92,11 +92,11 @@ internal fun titleOf(id:Int,ru:Boolean)=when(id){
     val demo=remember{Town()}
     var park by rememberSaveable{mutableIntStateOf(44)}
     val sample=remember(park){demo.starter(park)}
-    LaunchedEffect(store){hub.visitTown()}
+    LaunchedEffect(store){if (!demoOnly) hub.visitTown()}
     BackHandler(onBack=exit)
     TactileBackground{
-        if(a.unlocked){
-            TownWorld(hub,ru,park,exit)
+        if(!demoOnly && (a.unlocked || hub.hasLocalTown())){
+            TownWorld(hub,ru,park,readOnly=!a.unlocked,exit=exit)
         }else Column(Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement=Arrangement.spacedBy(10.dp), horizontalAlignment=Alignment.CenterHorizontally){
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){
@@ -118,20 +118,20 @@ internal fun titleOf(id:Int,ru:Boolean)=when(id){
                 StudioStatusText(tr("▣ Пробный квартал  •  Выпуск ","▣ Try a block  •  Output ")+sample.stats.output.fmt(),
                     accent=false,fontSizeSp=14,maxLines=2)
             }
-            Label(tr("ChillTown — градостроитель с 54 видами построек от улицы до столицы 16×16. Все 8 головоломок навсегда бесплатны и без рекламы.",
-                "ChillTown is a city builder with 54 building types from a quiet lane to a 16×16 capital. All eight puzzles stay free and ad-free forever."))
+            Label(tr("ChillTown — градостроитель с 57 обычными и 8 коллекционными постройками от улицы до столицы 24×24. Все 8 головоломок навсегда бесплатны и без рекламы.",
+                "ChillTown is a city builder with 57 regular buildings and 8 collectibles from a quiet lane to a 24×24 capital. All eight puzzles stay free and ad-free forever."))
             Label(tr("Premium сразу дарит +${StarEconomy.PREMIUM_GIFT} ⭐ и открывает город и облачные сохранения Google Диска.","Premium immediately grants +${StarEconomy.PREMIUM_GIFT} ⭐ and unlocks the city and Google Drive cloud saves."))
             PremiumCheckout(store)
         }
     }
 }
 
-@Composable internal fun Catalog(town:Town,ru:Boolean,close:()->Unit,select:(Plan)->Unit){
+@Composable internal fun Catalog(town:Town,ru:Boolean,rewards:Map<Int,PrizeProgress>,close:()->Unit,select:(Plan)->Unit){
     var term by remember{mutableStateOf("")}
     var group by remember{mutableIntStateOf(0)}
-    val categories=if(ru)listOf("Все","Дороги","Энергия","Торговля","Жильё","Заводы","Среда","Чудеса")
-        else listOf("All","Transit","Utilities","Shops","Homes","Industry","Parks","Wonders")
-    val ranges=listOf(1..54,1..8,9..15,16..24,25..32,33..40,41..47,48..54)
+    val categories=if(ru)listOf("Все","Дороги","Энергия","Торговля","Жильё","Заводы","Среда","Чудеса","Коллекция")
+        else listOf("All","Transit","Utilities","Shops","Homes","Industry","Parks","Wonders","Collection")
+    val ranges=listOf(1..LAST_TOWN_PLAN,1..8,9..15,16..24,25..32,33..40,41..47,48..54,collectibleIds)
     val context=LocalContext.current
     val p=LocalAppPalette.current
     val art=remember(p.visualStyle,p.theme){TownArt(p.visualStyle,p.theme)}
@@ -139,20 +139,24 @@ internal fun titleOf(id:Int,ru:Boolean)=when(id){
         Column(Modifier.fillMaxWidth().fillMaxHeight(),verticalArrangement=Arrangement.spacedBy(6.dp)){
             Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
                 SharedIconButton(label="←",buttonSize=44.dp,onClick=close)
-                Label(tr("Постройки · 54","Buildings · 54"),true)
+                Label(tr("Постройки · 65","Buildings · 65"),true)
             }
-            Entry(term,tr("Поиск","Search")){term=it.take(60)}
-            Strip{categories.forEachIndexed{i,name->TownChoice(name,group==i){group=i}}}
-            HorizontalDivider(color=p.border.copy(alpha=0.32f),thickness=1.dp)
             LazyColumn(Modifier.weight(1f),contentPadding=PaddingValues(top=4.dp,bottom=10.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
-                items(catalog.filter{it.id in ranges[group] && it.title(ru).contains(term.trim(),true)},key={it.id}){item->
-                    val exists=item.id>=48 && town.cells.any{it.id==item.id}
+                item { Entry(term,tr("Поиск","Search")){term=it.take(60)} }
+                item { Strip{categories.forEachIndexed{i,name->TownChoice(name,group==i){group=i}}} }
+                item { HorizontalDivider(color=p.border.copy(alpha=0.32f),thickness=1.dp) }
+                items(townPlans.filter{(group == 0 || it.id in ranges[group] || group == 2 && it.id == WASTE_PLANT || group == 6 && it.id in 55..56) &&
+                    it.title(ru).contains(term.trim(),true)},key={it.id}){item->
+                    val prize = rewards[item.id]
+                    val exists=isTownLandmark(item.id) && town.cells.any{it.id==item.id}
                     TownPanel(Modifier.fillMaxWidth(),click={
-                        if(exists)Toast.makeText(context,t("Уже построено","Already built"),Toast.LENGTH_SHORT).show() else select(item)
+                        if(prize?.level == 0) Toast.makeText(context,prize.status(ru),Toast.LENGTH_SHORT).show()
+                        else if(exists)Toast.makeText(context,t("Уже построено","Already built"),Toast.LENGTH_SHORT).show() else select(item)
                     }){
                       Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
                         Canvas(Modifier.size(50.dp)){
                             val c=drawContext.canvas.nativeCanvas
+                            if (prize != null) { art.portrait(c,Lot(item.id,prize.level.coerceAtLeast(1)),size.width,size.height); return@Canvas }
                             c.save();c.translate(size.width/2,size.height*.74f)
                             val f=size.width/117
                             c.scale(f,f)
@@ -162,12 +166,16 @@ internal fun titleOf(id:Int,ru:Boolean)=when(id){
                         Column(Modifier.weight(1f).padding(start=6.dp)){
                             Label(item.title(ru),true)
                             if(exists)Label(tr("Уже есть","Already built"))
+                            else if(prize != null) Label(if(prize.level == 0) tr("Пока закрыто","Locked") else tr("Поставить бесплатно","Place for free"))
                             else Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(5.dp)){
                                 ChillVectorIcon(ChillIconType.STAR,size=16.dp)
                                 Text("${item.cost}   ·   +${item.base}",color=p.textPrimary,fontWeight=FontWeight.ExtraBold,fontSize=14.sp)
                             }
                             Label(item.label(ru))
-                            Label(tr("Уровни II и III","Levels II and III")+"  +"+Lot(item.id).upgrade+" / +"+Lot(item.id,2).upgrade)
+                            if (prize != null) {
+                                Label(prize.status(ru))
+                                Label(tr("Рубежи", "Milestones") + " · " + prize.prize.goals.joinToString(" / "))
+                            } else Label(tr("Уровни II и III","Levels II and III")+"  +"+Lot(item.id).upgrade+" / +"+Lot(item.id,2).upgrade)
                         }
                       }
                     }
@@ -198,11 +206,6 @@ internal fun titleOf(id:Int,ru:Boolean)=when(id){
             a.monthlyPrice?.let { price ->
                 Action(tr("Месячная • $price / мес", "Monthly • $price / mo")) {
                     act?.let { store.buy(it, SubscriptionPlan.MONTHLY) }
-                }
-            }
-            if (a.monthlyPrice == null && a.yearlyPrice == null) a.price?.let { price ->
-                Action(tr("Разовая покупка • $price", "One-time purchase • $price"), primary = true) {
-                    act?.let { store.buy(it) }
                 }
             }
         }

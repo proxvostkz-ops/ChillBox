@@ -3,7 +3,7 @@
 </p>
 <h1 align="center">ChillBox</h1>
 <p align="center"><strong>Eight offline puzzle games for Android</strong><br>
-3.0.40 · Android 8.0+ · English / Русский</p>
+3.0.65 · Android 8.0+ · English / Русский</p>
 <p align="center"><a href="README.ru.md">Описание и сборка на русском</a></p>
 
 Play a quiet round on your own or challenge a friend over local Wi-Fi or Bluetooth. Each game has a Classic mode, a second puzzle variant and a two-player duel. No ads or internet connection required to play.
@@ -23,9 +23,15 @@ Play a quiet round on your own or challenge a friend over local Wi-Fi or Bluetoo
 </tr>
 </table>
 
+## What's new in 3.0.65
+
+In Match 3 Classic, tap to select a special gem. Match it by color or swap two adjacent specials to trigger them. A lone special no longer counts as a move. Ice and duels keep tap activation.
+
+Since 3.0.41, ChillBox has also gained weekly goals, player statistics, Foxy’s wardrobe and friendship levels, and eight collectible buildings. ChillTown now supports maps up to 24×24.
+
 ## Premium
 
-The crown opens the Premium tour and plans. Local Wi-Fi and Bluetooth duels are free. Premium unlocks ChillTown and backups to Google Drive. Existing one-time ChillTown purchases are recognized. Internet duels are planned. Use Google backup in the home settings for optional Drive backups and restore. The preview has a separate sandbox. Voluntary tips grant no features.
+The crown opens the Premium tour and plans. Local Wi-Fi and Bluetooth duels are free. Premium unlocks ChillTown and backups to Google Drive. Internet duels are planned. Use Google backup in the home settings for optional Drive backups and restore. The preview has a separate sandbox. Voluntary tips grant no features.
 
 ## Winter decorations
 
@@ -33,17 +39,17 @@ Winter decorations appear from December 15 through January 15 in regular builds.
 
 ## ChillTown interface
 
-Select a theme and graphics style in ChillBox settings. Buttons, status panels, the catalogue, search, tables and dialogs use the shared interface across all four styles and three themes. Install the 3.0.4 preview directly over the 3.0.3 preview to update.
+Select a theme and graphics style in ChillBox settings. Buttons, status panels, the catalogue, search, tables and dialogs use the shared interface across all four styles and three themes.
 
 ## City statistics
 
-Open Statistics below the map or City Hall → City statistics. Tap a lot for a detailed view of its building. Pinch to zoom from 0.55× up to 5× on an 8×8 map and 10× on a 16×16 map. Recenter restores the full view.
+Open Stats below the map or Hall → City statistics. Tap a lot for a detailed view of its building. Pinch to zoom from 0.55× up to 5× on an 8×8 map and 15× on a 24×24 map. View restores the full view.
 
 - Economy shows active and built lots by sector. Output includes roads, upgrades and both local and citywide bonuses. Each row rounds separately.
 - Energy shows load and capacity by plant type, including range and actual consumer assignment. Reactors have a radius limit only. Power shortages count mandatory consumers whose other requirements have been met.
 - People shows occupancy, transport access and local destinations within two orthogonal steps. A link joins one occupied home to one working destination. Each resident counts once per category in the coverage table. No individual trip history is tracked.
 
-Statistics follow current layout changes. Guest views omit the owner's balance. Install the 3.0.4 preview over 3.0.0 preview to retain local data.
+Statistics follow current layout changes. Guest views omit the owner's balance.
 
 ## ChillTown
 
@@ -51,7 +57,7 @@ Tap ChillTown below the ChillBox title. Try placing the park in different spots.
 
 The 300 starting funds and City Hall income stay in town. Review any shared star cost before confirming. Demolition returns 70% of each currency rounded down. Visit & share lets you copy a layout code, view a friend's town or share a PNG. A layout code does not include balances or restore a save.
 
-Use gradlew.bat :app:assemblePreview :app:testPreviewUnitTest for a separate test installation without payments. Debug and release use Google Play for a one-time purchase and require an internet connection to purchase or restore. Configure the non-consumable product chilltown_full and set CHILLTOWN_PLAY_PUBLIC_KEY in your local Gradle properties. Without it, purchases are disabled. See [release notes](play_store/PLAY_CONSOLE_GUIDE.md).
+Use gradlew.bat :app:assemblePreview :app:testPreviewUnitTest for a separate test installation without payments. Premium access in the preview is for testing. For store configuration, see [release notes](play_store/PLAY_CONSOLE_GUIDE.md).
 
 ## Inside the app
 

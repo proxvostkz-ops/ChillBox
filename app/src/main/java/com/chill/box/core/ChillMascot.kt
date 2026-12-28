@@ -4,7 +4,6 @@ import androidx.annotation.DrawableRes
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -37,6 +36,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -46,6 +46,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -55,8 +56,6 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -135,12 +134,7 @@ fun ChillMascotImage(
             },
         contentAlignment = Alignment.Center
     ) {
-        Image(
-            painter = painterResource(id = pose.resId),
-            contentDescription = pose.contentDescription,
-            contentScale = ContentScale.Fit,
-            modifier = Modifier.size(size)
-        )
+        FoxPortrait(pose, Modifier.size(size))
     }
 }
 
@@ -285,13 +279,13 @@ fun DailyBonusDialog(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        val activeDot = ((streakDay - 1) % 5) + 1
-                        for (d in 1..5) {
+                        val activeDot = ((streakDay - 1) % 7) + 1
+                        for (d in 1..7) {
                             val reached = d <= activeDot
                             val dotShape = if (palette.isRetro) palette.shape(2.dp) else CircleShape
                             Box(
                                 modifier = Modifier
-                                    .size(26.dp)
+                                    .weight(1f).height(26.dp)
                                     .clip(dotShape)
                                     .background(if (reached) palette.accentSage else palette.surfaceAlt)
                                     .border(1.4.dp, if (reached) palette.comicInk else palette.border, dotShape),
@@ -325,8 +319,8 @@ fun DailyBonusDialog(
                     }
                     Text(
                         text = tr(
-                            "Сегодняшние звёзды уже в копилке. Дней подряд — $streakDay. Завтра принесу ещё!",
-                            "Today’s stars are in the bank. That’s day $streakDay of your streak! I’ll bring more tomorrow."
+                            "Сегодняшние звёзды уже в копилке. Подарков собрано — $streakDay. Завтра принесу ещё!",
+                            "Today’s stars are in the bank. You’ve collected $streakDay gifts. I’ll bring more tomorrow."
                         ),
                         color = palette.textSecondary,
                         fontSize = 12.sp,
@@ -395,7 +389,8 @@ fun FloatingMascotAssistant(
     var tipIndex by rememberSaveable { mutableIntStateOf(0) }
 
     val premium = LocalPremium.current
-    val tips = remember(bonusAvailable, rewardStars, summary, premium) {
+    val rank = LocalFoxHub.current?.friendRank?.collectAsState()?.value ?: FoxRank.NEW
+    val tips = remember(bonusAvailable, rewardStars, summary, premium, rank) {
         buildList {
             if (bonusAvailable) {
                 add(
@@ -409,6 +404,8 @@ fun FloatingMascotAssistant(
                     )
                 )
             }
+            val greeting = rank.greeting()
+            add(ClippyTip(MascotPose.GREETING, greeting.first, greeting.second))
             add(
                 ClippyTip(
                     pose = MascotPose.PLAY_INVITE,
@@ -466,7 +463,8 @@ fun FloatingMascotAssistant(
     }
 
     val activeTip = tips[tipIndex % tips.size]
-    val avatarSizeDp = 70.dp
+    val badgeSide = foxWidgetSide(62f)
+    val avatarSizeDp = badgeSide + 8.dp
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val avatarPx = with(density) { avatarSizeDp.toPx() }
@@ -481,16 +479,15 @@ fun FloatingMascotAssistant(
         var posY by remember(maxY) { mutableFloatStateOf((topSafePx + yFrac.coerceIn(0f, 1f) * spanY).coerceIn(topSafePx, maxY)) }
 
         // Keep bubble nicely positioned above or below the fox without ever leaving the viewport
-        val bubbleWidthDp = 248.dp
+        val bubbleWidthDp = minOf(if (density.fontScale > 1.1f) 340.dp else 264.dp, (maxWidth - 20.dp).coerceAtLeast(1.dp))
         val bubbleWpx = with(density) { bubbleWidthDp.toPx() }
-        val showBubbleAbove = posY > (constraints.maxHeight * 0.42f)
-        val bubbleX = (posX + avatarPx / 2f - bubbleWpx * 0.72f).coerceIn(marginPx, (constraints.maxWidth - bubbleWpx - marginPx).coerceAtLeast(marginPx))
-        val bubbleEstH = with(density) { 148.dp.toPx() }
-        val bubbleY = if (showBubbleAbove) {
-            (posY - bubbleEstH - with(density) { 8.dp.toPx() }).coerceAtLeast(topSafePx)
-        } else {
-            (posY + avatarPx + with(density) { 8.dp.toPx() }).coerceAtMost((constraints.maxHeight - bubbleEstH - marginPx).coerceAtLeast(topSafePx))
-        }
+        val gap = with(density) { 8.dp.toPx() }
+        val above = posY - gap - marginPx
+        val below = constraints.maxHeight - posY - avatarPx - gap - marginPx
+        val showBubbleAbove = above >= below
+        val room = maxOf(above, below, 1f)
+        val bubbleX = (posX + avatarPx / 2f - bubbleWpx * .72f).coerceIn(marginPx, (constraints.maxWidth - bubbleWpx - marginPx).coerceAtLeast(marginPx))
+        val bubbleY = if (showBubbleAbove) marginPx else posY + avatarPx + gap
 
         // Dismiss bubble on outside tap when open
         if (bubbleOpen) {
@@ -512,8 +509,9 @@ fun FloatingMascotAssistant(
             exit = fadeOut() + scaleOut(targetScale = 0.90f),
             modifier = Modifier.offset { IntOffset(bubbleX.roundToInt(), bubbleY.roundToInt()) }
         ) {
+            Box(Modifier.height(with(density) { room.toDp() }), contentAlignment = if (showBubbleAbove) Alignment.BottomStart else Alignment.TopStart) {
             Volumetric3DSurface(
-                modifier = Modifier.widthIn(min = 216.dp, max = bubbleWidthDp),
+                modifier = Modifier.width(bubbleWidthDp).heightIn(max = with(density) { room.toDp() }),
                 faceTop = palette.surfaceTop,
                 faceBottom = palette.surface,
                 lipColor = palette.surfaceLip,
@@ -523,14 +521,14 @@ fun FloatingMascotAssistant(
                 showSpecular = false,
                 contentPadding = PaddingValues(11.dp)
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = tr("Лисёнок-помощник", "Foxy Assistant"),
+                            text = tr("Лисёнок-помощник", "Foxy Assistant"), modifier = Modifier.weight(1f),
                             color = palette.accentSage,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.ExtraBold
@@ -599,12 +597,14 @@ fun FloatingMascotAssistant(
                         }
 
                         TactileSecondaryButton(
+                            modifier = Modifier.weight(1f),
                             text = tr("Ещё", "Next"),
                             compact = true,
                             onClick = { tipIndex = (tipIndex + 1) % tips.size }
                         )
 
                         TactileSecondaryButton(
+                            modifier = Modifier.weight(1f),
                             text = tr("Скрыть", "Hide"),
                             compact = true,
                             onClick = {
@@ -614,6 +614,7 @@ fun FloatingMascotAssistant(
                         )
                     }
                 }
+            }
             }
         }
 
@@ -648,7 +649,7 @@ fun FloatingMascotAssistant(
             val badgeShape = palette.shape(24.dp)
             Box(
                 modifier = Modifier
-                    .size(62.dp)
+                    .size(badgeSide)
                     .clip(badgeShape)
                     .background(palette.surfaceTop.copy(alpha = 0.92f))
                     .border(
@@ -675,7 +676,7 @@ fun FloatingMascotAssistant(
                         bonusAvailable -> MascotPose.DAILY_BONUS
                         else -> MascotPose.GREETING
                     },
-                    size = 56.dp,
+                    size = badgeSide,
                     animateEntrance = false
                 )
             }

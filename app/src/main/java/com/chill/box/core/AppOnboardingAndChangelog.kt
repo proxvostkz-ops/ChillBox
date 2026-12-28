@@ -63,8 +63,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
 
 object ChillVersionInfo {
-    const val CURRENT_VERSION_CODE = 82
-    const val CURRENT_VERSION_NAME = "3.0.41"
+    const val CURRENT_VERSION_CODE = 106
+    const val CURRENT_VERSION_NAME = "3.0.65"
 }
 
 data class ChangelogEntry(
@@ -76,6 +76,30 @@ data class ChangelogEntry(
 )
 
 val CHILL_CHANGELOG: List<ChangelogEntry> = listOf(
+    ChangelogEntry(106, "3.0.65", "Бонусы в Три в ряд", "Декабрь 2026", listOf("В Классике касание выбирает камень. Для активации собери линию его цвета или поменяй местами два соседних бонуса.")),
+    ChangelogEntry(105, "3.0.64", "Классика без спешки", "Декабрь 2026", listOf("В одиночной Классике появились подсказки перед тупиком. В Блоках проще старт, а в Три в ряд на 1500 и 4500 очках добавляется по цвету.")),
+    ChangelogEntry(104, "3.0.63", "Очки в Гекса-стопках", "Декабрь 2026", listOf("Всплывающая надпись показывает по одному очку за каждую сгоревшую фишку, даже если снизу остались другие цвета.")),
+    ChangelogEntry(103, "3.0.62", "Больше места в Чиллтауне", "Декабрь 2026", listOf("Расширяй город до 24×24. У дорог без связи с Ратушей больше нет красных значков. Подробности остались в карточке участка.")),
+    ChangelogEntry(102, "3.0.61", "Панель Чиллтауна", "Декабрь 2026", listOf("Действия города видны сразу. Первый квартал вынесен над панелью, а кнопки подстраиваются под ширину экрана и размер текста.")),
+    ChangelogEntry(101, "3.0.60", "Продолжай испытание", "Декабрь 2026", listOf("Сохраняем раскладку при пересоздании экрана. Добавили подсказки для TalkBack, навигацию по действиям города и место для реплик Лисёнка.")),
+    ChangelogEntry(100, "3.0.59", "Лисёнок крупнее", "Декабрь 2026", listOf("Увеличили портрет Лисёнка в играх и лобби. Размер виджета учитывает плотность экрана.")),
+    ChangelogEntry(99, "3.0.58", "Испытания и прогресс", "Декабрь 2026", listOf("Крупные игровые поля, выровненные шкалы и адаптивные панели города.")),
+    ChangelogEntry(98, "3.0.57", "Коллекция Чиллтауна", "Декабрь 2026", listOf("Восемь головоломок открывают восемь декоративных построек. Смотри рубежи в карточке игры и выбирай постройки в каталоге города.")),
+    ChangelogEntry(97, "3.0.56", "Дружба с Лисёнком", "Декабрь 2026", listOf("Открой карточку дружбы в гардеробе. Лисёнок отмечает новые уровни дружбы и меняет реплики.")),
+    ChangelogEntry(96, "3.0.55", "Новые рисунки Лисёнка", "Декабрь 2026", listOf("У каждого костюма теперь 12 собственных иллюстраций. Выбранный образ появится и на открытке города.")),
+    ChangelogEntry(95, "3.0.54", "Гардероб Лисёнка", "Декабрь 2026", listOf("Открой 12 образов за игру и собери 9 уровней дружбы. Нажми на имя Лисёнка в настройках, чтобы примерить образ.")),
+    ChangelogEntry(94, "3.0.53", "Спокойнее в Гекса-стопках", "Декабрь 2026", listOf("В Бесконечности теперь 5 цветов на старте и максимум 7. Бустеры во всех играх стоят на 20% больше звёзд.")),
+    ChangelogEntry(93, "3.0.52", "Задания недели", "Декабрь 2026", listOf("В Испытаниях появились пять заданий на неделю с одной бесплатной заменой и бонусом за любые три.")),
+    ChangelogEntry(92, "3.0.51", "Лисья коллекция", "Декабрь 2026", listOf("Открывай достижения в играх и городе. Звёзды начисляются автоматически, коллекция доступна в прогрессе.")),
+    ChangelogEntry(91, "3.0.50", "Моя статистика", "Декабрь 2026", listOf("Коснись карточки игры в прогрессе для статистики за 7 дней, 30 дней или всё время.")),
+    ChangelogEntry(90, "3.0.49", "Награды за прогресс", "Декабрь 2026", listOf("Больше звёзд на сложных уровнях, семидневный цикл подарков и накопление дохода города за 72 часа.")),
+    ChangelogEntry(89, "3.0.48", "Игровая статистика", "Декабрь 2026", listOf("В восьми играх появился локальный учёт ходов, времени между ходами и звёзд.")),
+    ChangelogEntry(88, "3.0.47", "Исправления после аудита", "Декабрь 2026", listOf("Исправили автоход на старых Android и проверяем решаемость перемешивания в «Колбах». Награда за уровень «Бриксов» выдаётся один раз.", "Дашборд открывается после подарка. Вернули подписи бустерам в компактном режиме и уточнили статус интернет-дуэлей.")),
+    ChangelogEntry(87, "3.0.46", "Плавнее в игре", "Декабрь 2026", listOf("Скорость игровых анимаций снижена до 90%. Переливания в «Колбах» и движение фигур в «Бриксах» учитывают всё время между кадрами.")),
+    ChangelogEntry(86, "3.0.45", "Экология ChillTown", "Декабрь 2026", listOf("Обесточенные здания теперь серые. Добавили аллею, рощу, мусороперерабатывающий завод и отчёт по экологии.")),
+    ChangelogEntry(85, "3.0.44", "Городские проекты и сохранения", "Декабрь 2026", listOf("Добавили пробный квартал, проекты для первого расширения и прогноз дохода перед стройкой.", "Улучшили распределение энергии, возвраты и восстановление облачных копий.")),
+    ChangelogEntry(84, "3.0.43", "Продолжение и испытания", "Декабрь 2026", listOf("Вернись в последний режим с главного экрана или реши короткое офлайн-испытание.", "Исправили щит в «Линиях», автоперелив и повышение чисел. Пересчитали награды и цены.")),
+    ChangelogEntry(83, "3.0.42", "Рисованные бустеры и комбо", "Декабрь 2026", listOf("Новые иконки для бустеров во всех играх и стилях.", "В «Три в ряд» четыре камня дают полосу того же направления, а пять и больше — бомбу. Две полосы чистят крест, две бомбы взрывают квадрат 5×5.")),
     ChangelogEntry(82, "3.0.41", "Бустеры и баланс звёзд", "Декабрь 2026", listOf("Пересчитали цены и награды, обновили иконки бустеров и убрали отмену хода.", "В «Стрелках» три ошибки перезапускают уровень. В «Три в ряд» бонусный самоцвет срабатывает по тапу.")),
     ChangelogEntry(81, "3.0.40", "Подарок из любой игры", "Декабрь 2026", listOf("Счётчик звёзд открывает доступный подарок отовсюду. После получения открывается прогресс, а полосы режимов без уровней заполнены целиком.")),
     ChangelogEntry(80, "3.0.39", "Прогресс под рукой", "Декабрь 2026", listOf("Счётчик звёзд открывает прогресс во всех играх. Шкалы есть у каждого режима.")),
@@ -554,6 +578,30 @@ val CHILL_CHANGELOG: List<ChangelogEntry> = listOf(
 
 
 val CHILL_CHANGELOG_EN: List<ChangelogEntry> = listOf(
+    ChangelogEntry(106, "3.0.65", "Match 3 special gems", "December 2026", listOf("In Classic, a tap selects a gem. Match its color or swap two adjacent specials to trigger them.")),
+    ChangelogEntry(105, "3.0.64", "Classic at your own pace", "December 2026", listOf("Solo Classic warns you when options run low. Blocks starts gently. Match 3 adds a color at 1,500 and 4,500 points.")),
+    ChangelogEntry(104, "3.0.63", "Hex stack scores", "December 2026", listOf("Score popups show one point per cleared tile, even when other colors remain underneath.")),
+    ChangelogEntry(103, "3.0.62", "More room in ChillTown", "December 2026", listOf("Expand your city up to 24×24. Disconnected roads no longer show red markers. Check the lot details for connection status.")),
+    ChangelogEntry(102, "3.0.61", "ChillTown toolbar", "December 2026", listOf("City actions are visible at a glance. First block sits above the toolbar and controls adapt to screen width and text size.")),
+    ChangelogEntry(101, "3.0.60", "Keep playing", "December 2026", listOf("Puzzles survive screen recreation. Added TalkBack labels, navigation for city actions and space for Foxy’s messages.")),
+    ChangelogEntry(100, "3.0.59", "A closer look at Foxy", "December 2026", listOf("Larger portraits in games and the lobby. The widget adapts to screen density.")),
+    ChangelogEntry(99, "3.0.58", "Challenges and progress", "December 2026", listOf("Larger puzzle boards, aligned progress bars and responsive city panels.")),
+    ChangelogEntry(98, "3.0.57", "ChillTown collection", "December 2026", listOf("Earn eight decorative buildings by playing the puzzles. Check milestones on each game card and find rewards in the town catalogue.")),
+    ChangelogEntry(97, "3.0.56", "Friends with Foxy", "December 2026", listOf("Open the friendship card in the wardrobe. Foxy celebrates each new rank and has new things to say.")),
+    ChangelogEntry(96, "3.0.55", "New Foxy artwork", "December 2026", listOf("Every outfit now has 12 dedicated illustrations. Your chosen outfit also appears on your city postcard.")),
+    ChangelogEntry(95, "3.0.54", "Foxy’s wardrobe", "December 2026", listOf("Unlock 12 outfits and 9 friendship ranks through play. Tap Foxy’s name in Settings to try on an outfit.")),
+    ChangelogEntry(94, "3.0.53", "A gentler Hexa Stacks", "December 2026", listOf("Infinity starts with 5 colors and caps at 7. Boosters cost 20% more stars across all games.")),
+    ChangelogEntry(93, "3.0.52", "Weekly goals", "December 2026", listOf("Find five weekly goals in Challenges. Replace one for free and earn a bonus for completing any three.")),
+    ChangelogEntry(92, "3.0.51", "Foxy’s collection", "December 2026", listOf("Unlock achievements in puzzles and town. Stars are automatic. Open My progress to see your collection.")),
+    ChangelogEntry(91, "3.0.50", "Personal stats", "December 2026", listOf("Tap any game in My progress to see stats for 7 days, 30 days or all time.")),
+    ChangelogEntry(90, "3.0.49", "Progress rewards", "December 2026", listOf("Higher rewards for harder levels, a seven-gift cycle and 72 hours of city income.")),
+    ChangelogEntry(89, "3.0.48", "Game statistics", "December 2026", listOf("All eight games now track solo moves, active time and stars locally.")),
+    ChangelogEntry(88, "3.0.47", "Audit fixes", "December 2026", listOf("Fixed Auto-Pour on older Android versions and made Water Sort validate shuffles. Brix level rewards are granted once.", "The progress dashboard opens after the gift. Restored compact booster labels and clarified the status of internet duels.")),
+    ChangelogEntry(87, "3.0.46", "Smoother gameplay", "December 2026", listOf("Game animations now play at 90% speed. Pours in Water Sort and piece movement in Brix account for the entire time between frames.")),
+    ChangelogEntry(86, "3.0.45", "ChillTown ecology", "December 2026", listOf("Unpowered buildings turn gray. Added a tree-lined walk, urban grove, waste processing plant and an ecology report.")),
+    ChangelogEntry(85, "3.0.44", "City projects and saves", "December 2026", listOf("Try a demo block, complete projects towards your first expansion, and preview daily earnings before building.", "Improved power allocation, refunds, and cloud restore.")),
+    ChangelogEntry(84, "3.0.43", "Resume and challenges", "December 2026", listOf("Resume your last mode from the hub or solve a short offline challenge.", "Fixed the shield in Lines, Auto-Pour and number upgrades. Rebalanced prices and rewards.")),
+    ChangelogEntry(83, "3.0.42", "Illustrated boosters and combos", "December 2026", listOf("New booster art across all games and styles.", "In Match Three, four gems make a stripe in the match direction, and five or more make a bomb. Combine two stripes to clear a cross or two bombs to blast a 5×5 square.")),
     ChangelogEntry(82, "3.0.41", "Boosters and star balance", "December 2026", listOf("Rebalanced prices and rewards, redesigned booster icons, and removed Undo.", "Three mistakes restart a solo Arrows level. Tap a special gem in Match Three to activate it.")),
     ChangelogEntry(81, "3.0.40", "Daily gift from any game", "December 2026", listOf("Tap the star counter anywhere to claim an available gift and see your progress. Modes without levels have full bars.")),
     ChangelogEntry(80, "3.0.39", "Progress at hand", "December 2026", listOf("Tap the star counter in any game to open progress. Every mode has a bar.")),
@@ -1545,7 +1593,7 @@ private val TOUR_SLIDES = listOf(
     TourSlideSpec(
         kicker = "CHILLBOX PREMIUM • 5 / 5",
         title = "Для тех, кто хочет большего",
-        body = "• Сразу +${StarEconomy.PREMIUM_GIFT} ⭐ в подарок в общую копилку\n• Градостроитель ChillTown: 54 вида зданий до 16×16\n• Онлайн-дуэли через интернет готовятся\n• Облачные сохранения в Google Диске и имя игрока",
+        body = "• Сразу +${StarEconomy.PREMIUM_GIFT} ⭐ в подарок в общую копилку\n• Градостроитель ChillTown: 57 видов зданий до 24×24\n• Онлайн-дуэли через интернет готовятся\n• Облачные сохранения в Google Диске и имя игрока",
         punchline = "Головоломки навсегда остаются бесплатными, а подписка открывает все дополнительные возможности и поддерживает развитие проекта."
     )
 )
@@ -1578,7 +1626,7 @@ private val TOUR_SLIDES_EN = listOf(
     TourSlideSpec(
         kicker = "CHILLBOX PREMIUM • 5 / 5",
         title = "Want something extra?",
-        body = "• Instant +${StarEconomy.PREMIUM_GIFT} ⭐ welcome gift in your star bank\n• ChillTown city builder: 54 building types up to 16×16\n• Internet duels are planned\n• Google Drive cloud saves & custom player name",
+        body = "• Instant +${StarEconomy.PREMIUM_GIFT} ⭐ welcome gift in your star bank\n• ChillTown city builder: 57 building types up to 24×24\n• Internet duels are planned\n• Google Drive cloud saves & custom player name",
         punchline = "All puzzles stay free forever — Premium unlocks the full expansion and helps keep the project growing."
     )
 )

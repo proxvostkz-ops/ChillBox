@@ -1,5 +1,7 @@
 package com.chill.box.games.watersort
 
+import com.chill.box.core.GameAnimation
+
 import com.chill.box.core.StarEconomy
 
 import android.app.Application
@@ -66,6 +68,7 @@ import com.chill.box.core.FoxMoves
 import com.chill.box.core.GameFoxy
 import com.chill.box.core.HubGame
 import com.chill.box.core.HubSettingsViewModel
+import com.chill.box.core.RecordSoloJourney
 import com.chill.box.core.LocalAppPalette
 import com.chill.box.core.SharedAboutDialog
 import com.chill.box.core.studioWaterRippleShader
@@ -75,6 +78,7 @@ import com.chill.box.core.StudioStatStrip
 import com.chill.box.core.StudioGameTopBar
 import com.chill.box.core.StudioModeMenuScreen
 import com.chill.box.core.StudioModeCardSpec
+import com.chill.box.core.BoosterIcon
 import com.chill.box.core.StudioBoosterSpec
 import com.chill.box.core.StudioBoosterDock
 import com.chill.box.core.ChillIconType
@@ -105,6 +109,9 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.Brush
 import com.chill.box.core.drawShockwaveBurst
 import com.chill.box.core.VictoryConfettiOverlay
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -133,7 +140,7 @@ data class WaterPourAnim(
     val fromAfterSize: Int,
     val toBeforeSize: Int,
     val startTimeNanos: Long,
-    val durationNanos: Long = 300_000_000L
+    val durationNanos: Long = GameAnimation.nanos(300)
 )
 
 data class WaterSortUiState(
@@ -193,6 +200,7 @@ class WaterSortViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun selectMode(mode: WaterSortMode) {
+        cancelBoosterSearch()
         isDuelSession = false
         history.clear()
         val store = campaignFor(mode)
@@ -389,7 +397,7 @@ class WaterSortViewModel(app: Application) : AndroidViewModel(app) {
         val cur = _uiState.value
         if (cur.extraTubeUsed || cur.isLevelCompleted) return
         val useFree = cur.extraTubeCount > 0
-        if (!useFree && !hubVm.trySpendStars(StarEconomy.UTILITY)) {
+        if (!useFree && !hubVm.trySpendStars(StarEconomy.UTILITY, if (!isDuelSession) HubGame.WATER_SORT else null)) {
             hubVm.playBlockedBump()
             showTempBanner(t("Подкопим? Нужно ${StarEconomy.UTILITY} ⭐", "Let’s save up! Need ${StarEconomy.UTILITY} ⭐"))
             return
@@ -414,93 +422,84 @@ class WaterSortViewModel(app: Application) : AndroidViewModel(app) {
         saveSession()
     }
 
+    private var boosterSearchJob: Job? = null
+    private var autoRoute: Pair<List<List<TileColor>>, List<FlaskPour>>? = null
+
+    fun cancelBoosterSearch() {
+        boosterSearchJob?.cancel()
+        autoRoute = null
+    }
+
     fun autoPourBooster(hubVm: HubSettingsViewModel) {
-        val cur = _uiState.value
-        if (cur.isLevelCompleted) return
-        // Find best productive pour (prefer pouring onto matching non-empty tube over empty tube)
-        var bestPair: Pair<Int, Int>? = null
-        var bestScore = Int.MIN_VALUE
-        for (i in cur.tubes.indices) {
-            for (j in cur.tubes.indices) {
-                if (!isProductivePour(cur.tubes, i, j)) continue
-                val from = cur.tubes[i]
-                val to = cur.tubes[j]
-                val score = when {
-                    to.isNotEmpty() && isMonoTube(to) -> 30 + to.size * 5
-                    to.isNotEmpty() -> 20 + to.size * 3
-                    else -> 5 + from.size
-                }
-                if (score > bestScore) {
-                    bestScore = score
-                    bestPair = i to j
-                }
+        val start = _uiState.value
+        if (start.isLevelCompleted || start.pourAnim != null || boosterSearchJob?.isActive == true) return
+        boosterSearchJob = viewModelScope.launch {
+            val route = autoRoute?.takeIf { it.first == start.tubes }?.second
+                ?: withContext(Dispatchers.Default) { safeFlaskRoute(start.tubes) }
+            val cur = _uiState.value
+            if (cur.tubes !== start.tubes || cur.mode != start.mode || cur.pourAnim != null) return@launch
+            val moves = route.orEmpty()
+            val move = moves.firstOrNull()
+            if (move == null) {
+                hubVm.playBlockedBump()
+                showTempBanner(t("Безопасный ход не найден. Бустер на месте!", "No safe move found. Booster kept!"))
+                return@launch
             }
+            val useFree = cur.autoMoveCount > 0
+            if (!useFree && !hubVm.trySpendStars(StarEconomy.BASIC, if (!isDuelSession) HubGame.WATER_SORT else null)) {
+                hubVm.playBlockedBump()
+                showTempBanner(t("Подкопим? Нужно ${StarEconomy.BASIC} ⭐", "Let’s save up! Need ${StarEconomy.BASIC} ⭐"))
+                return@launch
+            }
+            val message = t("⚡ Бульк! Автоход готов", "⚡ Glug! Auto-pour complete!")
+            _uiState.update { it.copy(
+                selectedIndex = move.from,
+                autoMoveCount = if (useFree) it.autoMoveCount - 1 else it.autoMoveCount,
+                statusBanner = message
+            ) }
+            onTubeTapped(move.to, hubVm, manual = false)
+            if (moves.size > 1) autoRoute = _uiState.value.tubes to moves.drop(1) else autoRoute = null
+            clearBannerLater(message)
         }
-        val move = bestPair
-        if (move == null) {
-            hubVm.playBlockedBump()
-            showTempBanner(t("Некуда перелить", "Nowhere to pour"))
-            return
-        }
-        val useFree = cur.autoMoveCount > 0
-        if (!useFree && !hubVm.trySpendStars(StarEconomy.BASIC)) {
-            hubVm.playBlockedBump()
-            showTempBanner(t("Подкопим? Нужно ${StarEconomy.BASIC} ⭐", "Let’s save up! Need ${StarEconomy.BASIC} ⭐"))
-            return
-        }
-        _uiState.update { st ->
-            st.copy(
-                selectedIndex = move.first,
-                autoMoveCount = if (useFree) st.autoMoveCount - 1 else st.autoMoveCount,
-                statusBanner = t("⚡ Бульк! Автоход готов", "⚡ Glug! Auto-pour complete!")
-            )
-        }
-        onTubeTapped(move.second, hubVm, manual = false)
-        clearBannerLater(t("⚡ Бульк! Автоход готов", "⚡ Glug! Auto-pour complete!"))
     }
 
     fun shuffleUnsolvedBooster(hubVm: HubSettingsViewModel) {
-        val cur = _uiState.value
-        if (cur.isLevelCompleted) return
-        val unsolvedIndices = cur.tubes.indices.filter { i ->
-            val t = cur.tubes[i]
-            t.isNotEmpty() && !isTubeSolved(t)
+        val start = _uiState.value
+        if (start.isLevelCompleted || start.pourAnim != null || boosterSearchJob?.isActive == true) return
+        boosterSearchJob = viewModelScope.launch {
+            val nextTubes = withContext(Dispatchers.Default) { findSafeFlaskShuffle(start.tubes) }
+            val cur = _uiState.value
+            if (cur.tubes !== start.tubes || cur.mode != start.mode || cur.pourAnim != null || cur.isLevelCompleted) return@launch
+            if (nextTubes == null) {
+                hubVm.playBlockedBump()
+                showTempBanner(t("Решаемую раскладку не нашёл. Бустер на месте!", "No solvable shuffle found. Booster kept!"))
+                return@launch
+            }
+            val useFree = cur.shuffleCount > 0
+            if (!useFree && !hubVm.trySpendStars(StarEconomy.AREA, if (!isDuelSession) HubGame.WATER_SORT else null)) {
+                hubVm.playBlockedBump()
+                showTempBanner(t("Подкопим? Нужно " + StarEconomy.AREA + " ⭐", "Let’s save up! Need " + StarEconomy.AREA + " ⭐"))
+                return@launch
+            }
+            history.addLast(WaterSnapshot(cur.tubes, cur.hiddenLayers, cur.extraTubeUsed))
+            autoRoute = null
+            val message = t("🔀 Перемешал цвета в колбах!", "🔀 I mixed up the colors!")
+            hubVm.playClearPop()
+            _uiState.update { st ->
+                st.copy(
+                    tubes = nextTubes,
+                    hiddenLayers = nextTubes.mapIndexed { index, tube -> revealTopIfNeeded(tube, st.hiddenLayers.getOrElse(index) { 0 }) },
+                    selectedIndex = null,
+                    canUndo = true,
+                    isStuck = false,
+                    isTrueDeadlock = false,
+                    shuffleCount = if (useFree) st.shuffleCount - 1 else st.shuffleCount,
+                    statusBanner = message
+                )
+            }
+            clearBannerLater(message)
+            saveSession()
         }
-        if (unsolvedIndices.size < 2) {
-            hubVm.playBlockedBump()
-            return
-        }
-        val useFree = cur.shuffleCount > 0
-        if (!useFree && !hubVm.trySpendStars(StarEconomy.AREA)) {
-            hubVm.playBlockedBump()
-            showTempBanner(t("Подкопим? Нужно ${StarEconomy.AREA} ⭐", "Let’s save up! Need ${StarEconomy.AREA} ⭐"))
-            return
-        }
-        history.addLast(WaterSnapshot(cur.tubes, cur.hiddenLayers, cur.extraTubeUsed))
-        val pool = unsolvedIndices.flatMap { cur.tubes[it] }.shuffled(Random)
-        val nextTubes = cur.tubes.toMutableList()
-        var cursor = 0
-        for (i in unsolvedIndices) {
-            val sz = cur.tubes[i].size
-            nextTubes[i] = pool.subList(cursor, cursor + sz)
-            cursor += sz
-        }
-        hubVm.playClearPop()
-        _uiState.update { st ->
-            st.copy(
-                tubes = nextTubes,
-                hiddenLayers = nextTubes.mapIndexed { idx, t -> revealTopIfNeeded(t, st.hiddenLayers.getOrElse(idx) { 0 }) },
-                selectedIndex = null,
-                canUndo = history.isNotEmpty(),
-                isStuck = false,
-                isTrueDeadlock = false,
-                pourAnim = null,
-                shuffleCount = if (useFree) st.shuffleCount - 1 else st.shuffleCount,
-                statusBanner = t("🔀 Перемешал цвета в колбах!", "🔀 I mixed up the colors!")
-            )
-        }
-        clearBannerLater(t("🔀 Перемешал цвета в колбах!", "🔀 I mixed up the colors!"))
-        saveSession()
     }
 
     private fun showTempBanner(msg: String) {
@@ -596,12 +595,13 @@ class WaterSortViewModel(app: Application) : AndroidViewModel(app) {
         nextHidden[index] = revealTopIfNeeded(toAfter, nextHidden[index])
 
         val destSolved = isTubeSolved(toAfter)
+        if (!isDuelSession) hubVm.recordMove(HubGame.WATER_SORT, if (destSolved) 1 else 0, moveCount)
         val completed = nextTubes.all { it.isEmpty() || isTubeSolved(it) }
         val stuckNow = !completed && !hasAnyProductivePour(nextTubes)
         val trueDeadlockNow = stuckNow && cur.extraTubeUsed
 
         when {
-            completed -> { hubVm.playVictoryChime(); hubVm.addStars(if (cur.mode == WaterSortMode.MYSTERY) StarEconomy.FLASK_MYSTERY else StarEconomy.FLASK_CLASSIC) }
+            completed -> { hubVm.playVictoryChime(); if (!isDuelSession) hubVm.awardOnce("campaign_water_" + cur.mode.name + "_" + cur.levelNumber, StarEconomy.campaign(if (cur.mode == WaterSortMode.MYSTERY) StarEconomy.FLASK_MYSTERY else StarEconomy.FLASK_CLASSIC, cur.levelNumber), HubGame.WATER_SORT) }
             destSolved -> hubVm.playClearPop()
             else -> hubVm.playWaterPour()
         }
@@ -629,7 +629,7 @@ class WaterSortViewModel(app: Application) : AndroidViewModel(app) {
                 canUndo = history.isNotEmpty(),
                 pourAnim = pour,
                 solvedPulseIndex = if (destSolved) index else st.solvedPulseIndex,
-                solvedPulseStartNanos = if (destSolved) nowNs + 240_000_000L else st.solvedPulseStartNanos
+                solvedPulseStartNanos = if (destSolved) nowNs + GameAnimation.nanos(240) else st.solvedPulseStartNanos
             )
         }
 
@@ -643,7 +643,7 @@ class WaterSortViewModel(app: Application) : AndroidViewModel(app) {
         } else null
 
         viewModelScope.launch {
-            delay(310L)
+            delay(GameAnimation.millis(310))
             if (stuckNow) {
                 hubVm.playDeadlock()
             }
@@ -682,6 +682,16 @@ class WaterSortViewModel(app: Application) : AndroidViewModel(app) {
         // Moving a pure monochromatic tube into an empty tube changes nothing
         if (to.isEmpty() && isMonoTube(from)) return false
         return true
+    }
+
+    fun onlyOneUsefulPour(tubes: List<List<TileColor>>): Boolean {
+        var found = false
+        for (i in tubes.indices) for (j in tubes.indices) {
+            if (!isProductivePour(tubes, i, j)) continue
+            if (found) return false
+            found = true
+        }
+        return found
     }
 
     private fun hasAnyProductivePour(tubes: List<List<TileColor>>): Boolean {
@@ -869,6 +879,7 @@ fun WaterSortHost(
     hubVm: HubSettingsViewModel,
     maxSupportedRefreshHz: Int,
     duelSeed: Long? = null,
+    resumeMode: String? = null,
     onOpenDuel: () -> Unit = {},
     onExitToHub: () -> Unit
 ) {
@@ -882,6 +893,17 @@ fun WaterSortHost(
     val isDuel = duelSeed != null
     val duelState by hubVm.duelState.collectAsState()
     var inModeMenu by rememberSaveable(duelSeed) { mutableStateOf(duelSeed == null) }
+    LaunchedEffect(inModeMenu) { if (inModeMenu) vm.cancelBoosterSearch() }
+    DisposableEffect(vm) { onDispose { vm.cancelBoosterSearch() } }
+    LaunchedEffect(resumeMode, duelSeed) {
+        if (duelSeed == null && resumeMode != null) {
+            WaterSortMode.entries.firstOrNull { it.name == resumeMode }?.let {
+                vm.selectMode(it)
+                inModeMenu = false
+            }
+        }
+    }
+    RecordSoloJourney(hubVm, HubGame.WATER_SORT, state.mode.name, duelSeed == null && !inModeMenu, null)
     LaunchedEffect(duelSeed) {
         if (duelSeed != null) { inModeMenu = false; vm.startDuel(duelSeed) }
     }
@@ -908,7 +930,7 @@ fun WaterSortHost(
             classicMode = StudioModeCardSpec(
                 title = tr("Классика", "Classic"),
                 badge = tr("КЛАССИКА", "CLASSIC"),
-                subtitle = tr("Все слои жидкостей видны сразу. Спокойная логическая сортировка.", "All liquid layers visible. Calm color sorting."),
+                subtitle = tr("Сортируй цвета. Оставь место для следующего перелива.", "Sort colors and leave room for your next pour."),
                 statusText = tr("Уровень ${state.classicLevel}", "Level ${state.classicLevel}"),
                 icon = ChillIconType.TUBE_PLUS,
                 isChallenge = false,
@@ -920,7 +942,7 @@ fun WaterSortHost(
             ),
             challengeMode = StudioModeCardSpec(
                 title = tr("Загадка (?)", "Mystery (?)"),
-                badge = tr("ВЫЗОВ +${StarEconomy.FLASK_MYSTERY} ⭐", "CHALLENGE +${StarEconomy.FLASK_MYSTERY} ⭐"),
+                badge = tr("ВЫЗОВ от ${StarEconomy.FLASK_MYSTERY} ⭐", "CHALLENGE ${StarEconomy.FLASK_MYSTERY}+ ⭐"),
                 subtitle = tr("Виден только верхний цвет! Нижние слои открываются по мере переливания.", "Only the top layer is visible! Reveal hidden colors as you pour."),
                 statusText = tr("Уровень ${state.mysteryLevel}", "Level ${state.mysteryLevel}"),
                 icon = ChillIconType.HELP,
@@ -979,16 +1001,13 @@ fun WaterSortHost(
 
     LaunchedEffect(state.selectedIndex, state.pourAnim, state.solvedPulseStartNanos) {
         var lastNs = System.nanoTime()
-        val solvedEndNs = state.solvedPulseStartNanos + 480_000_000L
+        val solvedEndNs = state.solvedPulseStartNanos + GameAnimation.nanos(480)
         while (true) {
             signalMotion()
-            val now = withFrameNanos { vsync ->
-                frameTimeNanos = vsync
-                vsync
-            }
-            val dtSec = ((now - lastNs) / 1_000_000_000f).coerceIn(0.001f, 0.05f)
+            val now = withFrameNanos { System.nanoTime().also { frameTimeNanos = it } }
+            val elapsed = now - lastNs
             lastNs = now
-            val alpha = 1f - kotlin.math.exp((-18f * dtSec).toDouble()).toFloat()
+            val alpha = GameAnimation.blend(elapsed, 18.0)
 
             var anyMoving = false
             val count = latestState.tubes.size.coerceAtMost(liftState.size)
@@ -1041,7 +1060,7 @@ fun WaterSortHost(
             val liftPx = 19f * this.density
             val pour = state.pourAnim
             val pourRawT = if (pour != null) {
-                ((frameTimeNanos - pour.startTimeNanos) / pour.durationNanos.toFloat()).coerceIn(0f, 1f)
+                GameAnimation.progress(frameTimeNanos, pour.startTimeNanos, pour.durationNanos)
             } else {
                 1f
             }
@@ -1062,7 +1081,7 @@ fun WaterSortHost(
 
                 val pourLiftBonus = if (isPourSource) sin(pourRawT * PI).toFloat() * liftPx * 1.15f else 0f
                 val solvedBounce = if (state.solvedPulseIndex == tr.index && frameTimeNanos >= state.solvedPulseStartNanos) {
-                    val p = ((frameTimeNanos - state.solvedPulseStartNanos) / 420_000_000f).coerceIn(0f, 1f)
+                    val p = ((frameTimeNanos - state.solvedPulseStartNanos) / GameAnimation.nanos(420).toFloat()).coerceIn(0f, 1f)
                     if (p < 1f) -ChillMotion.dampedBounce(p, frequency = 2.0, decay = 4.2) * 14f * this.density else 0f
                 } else {
                     0f
@@ -1268,7 +1287,7 @@ fun WaterSortHost(
 
                 if (isSolved && palette.areEffectsEnabled) {
                     if (state.solvedPulseIndex == tr.index && frameTimeNanos >= state.solvedPulseStartNanos) {
-                        val sp = ((frameTimeNanos - state.solvedPulseStartNanos) / 420_000_000f).coerceIn(0f, 1f)
+                        val sp = ((frameTimeNanos - state.solvedPulseStartNanos) / GameAnimation.nanos(420).toFloat()).coerceIn(0f, 1f)
                         if (sp < 1f) {
                             drawShockwaveBurst(
                                 center = Offset(left + width * 0.5f, top + height * 0.15f),
@@ -1329,7 +1348,7 @@ fun WaterSortHost(
 
             val wsBoosters = listOf(
                 StudioBoosterSpec(
-                    icon = ChillIconType.TUBE_PLUS,
+                    icon = BoosterIcon.FLASK_EXTRA,
                     title = tr("Пустая колба", "Empty flask"),
                     count = state.extraTubeCount,
                     price = StarEconomy.UTILITY,
@@ -1338,7 +1357,7 @@ fun WaterSortHost(
                     onClick = { vm.addExtraTube(hubVm) }
                 ),
                 StudioBoosterSpec(
-                    icon = ChillIconType.BOLT,
+                    icon = BoosterIcon.FLASK_POUR,
                     title = tr("Автоперелив", "Auto-pour"),
                     count = state.autoMoveCount,
                     price = StarEconomy.BASIC,
@@ -1346,7 +1365,7 @@ fun WaterSortHost(
                     onClick = { vm.autoPourBooster(hubVm) }
                 ),
                 StudioBoosterSpec(
-                    icon = ChillIconType.SHUFFLE,
+                    icon = BoosterIcon.FLASK_MIX,
                     title = tr("Смешать слои", "Mix layers"),
                     count = state.shuffleCount,
                     price = StarEconomy.AREA,
@@ -1354,8 +1373,11 @@ fun WaterSortHost(
                     onClick = { vm.shuffleUnsolvedBooster(hubVm) }
                 )
             )
-            val wsStatusText = state.statusBanner ?: if (state.mode == WaterSortMode.MYSTERY) tr("Переливай, чтобы открыть «?»", "Pour to reveal each “?” layer") else tr("Каждому цвету — свою колбу!", "Give each color its own flask!")
-            val wsStatusAccent = state.statusBanner != null
+            val onePour = !isDuel && state.mode == WaterSortMode.CLASSIC && state.pourAnim == null &&
+                remember(state.tubes) { vm.onlyOneUsefulPour(state.tubes) }
+            val wsStatusText = state.statusBanner ?: if (onePour)
+                tr("Один полезный перелив", "One useful pour left") else if (state.mode == WaterSortMode.MYSTERY) tr("Переливай, чтобы открыть «?»", "Pour to reveal each “?” layer") else tr("Каждому цвету — свою колбу!", "Give each color its own flask!")
+            val wsStatusAccent = onePour || state.statusBanner != null
 
             if (layoutInfo.isLandscapeSplit) {
                 Row(
@@ -1627,7 +1649,7 @@ fun WaterSortHost(
     }
 }
 
-private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawLiquidLayer(
+internal fun androidx.compose.ui.graphics.drawscope.DrawScope.drawLiquidLayer(
     left: Float,
     top: Float,
     width: Float,

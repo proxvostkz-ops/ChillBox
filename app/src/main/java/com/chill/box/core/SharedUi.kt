@@ -1191,6 +1191,8 @@ fun SharedSettingsDialog(
     val isWide = cfg.screenWidthDp >= 580 && (cfg.screenWidthDp > cfg.screenHeightDp || cfg.screenWidthDp >= 680)
     val isShortScreen = cfg.screenHeightDp < 520
     val context = androidx.compose.ui.platform.LocalContext.current
+    val foxHub = LocalFoxHub.current
+    var wardrobe by rememberSaveable { mutableStateOf(false) }
     var showChangelog by rememberSaveable { mutableStateOf(false) }
     val settingsScroll = rememberScrollState()
 
@@ -1400,13 +1402,9 @@ fun SharedSettingsDialog(
                         )
                     }
                     if (onMascotWidgetChange != null) {
-                        CompactToggleChip(
-                            icon = "🦊",
-                            label = tr("Лисёнок", "Foxy"),
-                            checked = settings.isMascotWidgetVisible,
-                            modifier = Modifier.weight(1f),
-                            onClick = { onMascotWidgetChange(!settings.isMascotWidgetVisible) }
-                        )
+                        FoxSettingsChip(settings.isMascotWidgetVisible, Modifier.weight(1f),
+                            toggle = { onMascotWidgetChange(!settings.isMascotWidgetVisible) },
+                            open = { wardrobe = true })
                     }
                 }
             }
@@ -1589,6 +1587,7 @@ fun SharedSettingsDialog(
     }
 
     // Standard popup dialogs cleanly layered OVER the normal Settings screen
+    if (wardrobe && foxHub != null) FoxWardrobe(foxHub) { wardrobe = false }
     if (showChangelog) {
         ChangelogDialog(onDismiss = { showChangelog = false })
     }
@@ -1815,7 +1814,7 @@ private fun ThemeOptionChip(
 private fun tutorialStepsFor(game: HubGame): List<String> = when (game) {
     HubGame.HEXA_SORT -> listOf(
         t("Перетаскивай стопки из лотка на свободные гексы поля.", "Drag hex stacks from the tray onto empty board tiles."),
-        t("Соседние стопки с одним верхним цветом сливаются сами. 10+ фишек сгорают и дают очки!", "Matching top colors merge automatically. 10+ tiles clear for points!"),
+        t("Одинаковые цвета сверху сливаются. Сгорают от 10 фишек сразу. Каждая даёт 1 очко.", "Matching top colors merge automatically. Clear 10 or more tiles for 1 point per tile."),
         t("Вращай поле пальцем по гексам или кнопками ↺ / ↻.", "Rotate the board with your finger or using ↺ / ↻ buttons.")
     )
     HubGame.BLOCK_BLAST -> listOf(
@@ -1846,7 +1845,7 @@ private fun tutorialStepsFor(game: HubGame): List<String> = when (game) {
     HubGame.MATCH_THREE -> listOf(
         t("Меняй соседние самоцветы свайпом или двумя касаниями, собирая 3+ в ряд.", "Swap adjacent gems by swiping or tapping to match 3+ in a row."),
         t("4 в ряд дают полосатую фишку (очищает линию), 5 или угол L/T — бомбу 3×3.", "Match 4 for a line-clearing gem, or 5 / L-shape for a 3×3 bomb."),
-        t("Тапни по бонусному самоцвету, чтобы запустить его эффект.", "Tap a special gem to trigger its effect.")
+        t("В «Классике» собери ряд с бонусом по цвету или поменяй местами два соседних бонуса. Во «Льду» бонус можно активировать касанием.", "In Classic, match a special gem by color or swap two adjacent specials. In Ice, you can also tap a special to activate it.")
     )
     HubGame.LINES_98 -> listOf(
         t("Нажми на шарик, затем на свободную клетку — он прокатится туда по свободному пути.", "Tap an orb, then an empty cell to roll it along an open path."),

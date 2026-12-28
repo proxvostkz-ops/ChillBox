@@ -112,7 +112,7 @@ fun Modifier.studioWaterRippleShader(
             val strength=kotlin.math.sin(t.toDouble()/duration*kotlin.math.PI).toFloat()*1.85f
             if(strength<=.05f) null else {
                 shader.setFloatUniform("resolution",size.width,size.height)
-                shader.setFloatUniform("time",t/1_000_000_000f)
+                shader.setFloatUniform("time",GameAnimation.seconds(t).toFloat())
                 shader.setFloatUniform("strength",strength)
                 RenderEffect.createRuntimeShaderEffect(shader,"content").asComposeRenderEffect()
             }
@@ -130,7 +130,7 @@ fun Modifier.studioComboBloomShader(enabled:Boolean,start:Long,clock:()->Long):M
         ?: return@composed this
     val step=remember(start){
         androidx.compose.runtime.derivedStateOf {
-            val p=((clock()-start)/420_000_000f).coerceIn(0f,1f)
+            val p=GameAnimation.progress(clock(),start,GameAnimation.nanos(420))
             ((1-p)*(1-p)*24+.5f).toInt()
         }
     }

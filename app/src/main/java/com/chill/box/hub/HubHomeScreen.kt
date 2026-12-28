@@ -47,6 +47,7 @@ import com.chill.box.core.FloatingMascotAssistant
 import com.chill.box.core.GamePreviewArtwork
 import com.chill.box.core.HubGame
 import com.chill.box.core.HubSettingsViewModel
+import com.chill.box.core.TactileSecondaryButton
 import com.chill.box.core.LocalAppPalette
 import com.chill.box.core.LocalOpenStarPanel
 import com.chill.box.core.SharedAboutDialog
@@ -83,6 +84,9 @@ fun HubHomeScreen(
     hubVm: HubSettingsViewModel,
     maxSupportedRefreshHz: Int,
     onSelectGame: (HubGame) -> Unit,
+    resumeText: String? = null,
+    onResumeGame: () -> Unit = {},
+    onOpenChallenges: () -> Unit = {},
     onOpenDuelLobby: () -> Unit = {},
     onOpenPremium: () -> Unit = {},
     highlightChillTown: Boolean = false,
@@ -101,10 +105,7 @@ fun HubHomeScreen(
     var showAbout by rememberSaveable { mutableStateOf(false) }
     val isPremium = com.chill.box.core.LocalPremium.current
     var townOpen by rememberSaveable { mutableStateOf(false) }
-    LaunchedEffect(isPremium) {
-        if (!isPremium) townOpen = false
-    }
-    if (townOpen && isPremium) {
+    if (townOpen && (isPremium || hubVm.hasLocalTown())) {
         TownRoot(hubVm) { townOpen = false }
         return
     }
@@ -240,8 +241,8 @@ fun HubHomeScreen(
                     ) {
                         ChillBoxLogo(size = if (isCompactH || isNarrowW) 34.dp else if (isTablet) 48.dp else 38.dp)
                         Spacer(modifier = Modifier.width(if (isNarrowW) 5.dp else 8.dp))
-                        if (!isPremium) {
-                            // Free version: non-interactive ChillBox title only
+                        if (!isPremium && !hubVm.hasLocalTown()) {
+                            // First visit: non-interactive ChillBox title only
                             Text(
                                 text = stringResource(R.string.app_name),
                                 color = palette.textPrimary,
@@ -399,6 +400,30 @@ fun HubHomeScreen(
                             onClick = { showSettings = true }
                         )
                     }
+                }
+
+                Row(Modifier.widthIn(max = maxGridWidth).fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(gridGap),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    if (resumeText != null) {
+                        Volumetric3DSurface(
+                            modifier = Modifier.weight(2f),
+                            faceTop = palette.surfaceTop, faceBottom = palette.surfaceAlt,
+                            lipColor = palette.surfaceLip, borderColor = palette.border,
+                            cornerDp = 14.dp, depthDp = 4.dp,
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                            onClick = onResumeGame
+                        ) {
+                            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(tr("Продолжить", "Continue"), color = palette.textPrimary,
+                                    fontSize = 13.sp, lineHeight = 15.sp, fontWeight = FontWeight.ExtraBold)
+                                Text(resumeText, color = palette.textSecondary, textAlign = TextAlign.Center,
+                                    fontSize = 10.sp, lineHeight = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                    TactileSecondaryButton(text = tr("Испытания", "Challenges"),
+                        modifier = Modifier.weight(1f), compact = true, fillWidth = true, onClick = onOpenChallenges)
                 }
 
                 // Non-scrolling full-viewport weighted grid (2x4 portrait / 4x2 landscape)

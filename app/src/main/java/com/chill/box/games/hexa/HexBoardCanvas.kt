@@ -1,5 +1,7 @@
 package com.chill.box.games.hexa
 
+import com.chill.box.core.GameAnimation
+
 import android.graphics.Paint
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -63,7 +65,7 @@ private data class ReturningStack(
     val fromPos: Offset,
     val toPos: Offset,
     val startTimeNanos: Long,
-    val durationNanos: Long = 210_000_000L
+    val durationNanos: Long = GameAnimation.nanos(210)
 )
 
 private fun easeOutCubic(t: Float): Float {
@@ -248,15 +250,12 @@ fun HexBoardCanvas(
         state.unlockPulses.isNotEmpty()
 
     LaunchedEffect(hasModelFx, state.traySpawnTimeNanos, dragSource, hoveredCell, returningStack) {
-        val trayAnimEndNanos = state.traySpawnTimeNanos + 480_000_000L
-        val liftAnimEndNanos = if (dragSource != null) dragStartTimeNanos + 130_000_000L else 0L
+        val trayAnimEndNanos = state.traySpawnTimeNanos + GameAnimation.nanos(480)
+        val liftAnimEndNanos = if (dragSource != null) dragStartTimeNanos + GameAnimation.nanos(130) else 0L
         frameTimeNanos = System.nanoTime()
         while (true) {
             if (hasModelFx || returningStack != null || frameTimeNanos < liftAnimEndNanos || frameTimeNanos < trayAnimEndNanos) signalMotion()
-            val now = withFrameNanos { vsyncNanos ->
-                frameTimeNanos = vsyncNanos
-                vsyncNanos
-            }
+            val now = withFrameNanos { System.nanoTime().also { frameTimeNanos = it } }
             val ret = returningStack
             if (ret != null && now - ret.startTimeNanos >= ret.durationNanos) {
                 returningStack = null
@@ -531,7 +530,7 @@ fun HexBoardCanvas(
                                     is DragSource.FromBoard -> HexMath.axialToScreen(activeSource.coord, liveLayout)
                                 }
                                 if (!srcStack.isNullOrEmpty()) {
-                                    val liftT = easeOutCubic(((System.nanoTime() - dragStartTimeNanos) / 110_000_000f).coerceIn(0f, 1f))
+                                    val liftT = easeOutCubic(((System.nanoTime() - dragStartTimeNanos) / GameAnimation.nanos(110).toFloat()).coerceIn(0f, 1f))
                                     val releasePos = dragFingerPos - Offset(0f, liftPx * liftT)
                                     val returnStart = System.nanoTime()
                                     frameTimeNanos = returnStart
@@ -704,7 +703,7 @@ fun HexBoardCanvas(
 
         // 1b. Expanding pastel glow ring for newly unlocked cells
         for (up in state.unlockPulses) {
-            val rawT = ((nowNanos - up.startTimeNanos) / up.durationNanos.toFloat()).coerceIn(0f, 1f)
+            val rawT = GameAnimation.progress(nowNanos, up.startTimeNanos, up.durationNanos)
             val t = easeOutCubic(rawT)
             val center = HexMath.axialToScreen(up.coord, layout)
             val ringScale = 0.85f + t * 0.48f
@@ -726,7 +725,7 @@ fun HexBoardCanvas(
             val pulse = state.stackPulses.firstOrNull { it.coord == cell.coord }
 
             if (pulse != null) {
-                val p = ((nowNanos - pulse.startTimeNanos) / pulse.durationNanos.toFloat()).coerceIn(0f, 1f)
+                val p = GameAnimation.progress(nowNanos, pulse.startTimeNanos, pulse.durationNanos)
                 val damped = (sin(p * PI * 1.6) * exp(-p * 4.5)).toFloat()
                 val scaleX = 1f + damped * 0.085f
                 val scaleY = 1f - damped * 0.06f
@@ -766,7 +765,7 @@ fun HexBoardCanvas(
         val targetHover = hoveredCell
         if (targetHover != null && dragSource != null) {
             val hCenter = HexMath.axialToScreen(targetHover, layout)
-            val pulse = 0.5f + 0.5f * sin((nowNanos / 1_000_000_000.0) * 9.0).toFloat()
+            val pulse = 0.5f + 0.5f * sin(GameAnimation.seconds(nowNanos) * 9.0).toFloat()
             HexMath.writeCenteredHexPath(fxHexPath, hexR * (0.90f + 0.04f * pulse), rotRad, scratchVertices = scratchVertices)
             translate(hCenter.x, hCenter.y) {
                 drawPath(fxHexPath, color = palette.accentSage.copy(alpha = 0.24f + 0.14f * pulse))
@@ -785,7 +784,7 @@ fun HexBoardCanvas(
 
         // 3. Clearing tiles animation
         for (fx in state.clearingTiles) {
-            val rawT = ((nowNanos - fx.startTimeNanos) / fx.durationNanos.toFloat()).coerceIn(0f, 1f)
+            val rawT = GameAnimation.progress(nowNanos, fx.startTimeNanos, fx.durationNanos)
             val t = easeOutCubic(rawT)
             val base = HexMath.axialToScreen(fx.coord, layout)
             val seatedThick = (tileStepPx * 1.15f).coerceAtLeast(3f)
@@ -814,10 +813,10 @@ fun HexBoardCanvas(
                     isRetro = palette.isRetro
                 )
             }
-            if (palette.areEffectsEnabled && fx.stackIndex == 0) {
+            if (palette.areEffectsEnabled && fx.scoreLabel != null) {
                 drawFloatingScorePopup(
-                    center = Offset(base.x, base.y - hexR * 0.65f),
-                    text = "+10",
+                    center = Offset(base.x, base.y - minOf(fx.stackIndex * tileStepPx, hexR * 1.32f) - hexR * 0.65f),
+                    text = fx.scoreLabel,
                     fillColor = Color(0xFFFFEE58),
                     outlineColor = palette.comicInk,
                     progress = rawT,
@@ -829,7 +828,7 @@ fun HexBoardCanvas(
 
         // 4. Flying tiles with smooth 3D flip along a parabolic arc + traveling ground shadow
         for (fx in state.flyingTiles) {
-            val rawT = ((nowNanos - fx.startTimeNanos) / fx.durationNanos.toFloat()).coerceIn(0f, 1f)
+            val rawT = GameAnimation.progress(nowNanos, fx.startTimeNanos, fx.durationNanos)
             val moveT = easeInOutCubic(rawT)
             val startBase = HexMath.axialToScreen(fx.from, layout)
             val endBase = HexMath.axialToScreen(fx.to, layout)
@@ -886,9 +885,9 @@ fun HexBoardCanvas(
             val hiddenByReturn = (returningStack?.source as? DragSource.FromTray)?.slotIndex == index
             if (hiddenByDrag || hiddenByReturn) return@forEachIndexed
 
-            val staggerDelayNanos = index * 55_000_000L
+            val staggerDelayNanos = index * GameAnimation.nanos(55)
             val spawnElapsed = nowNanos - state.traySpawnTimeNanos - staggerDelayNanos
-            val spawnRawT = (spawnElapsed / 290_000_000f).coerceIn(0f, 1f)
+            val spawnRawT = (spawnElapsed / GameAnimation.nanos(290).toFloat()).coerceIn(0f, 1f)
             val popScale = if (state.traySpawnTimeNanos == 0L || spawnRawT >= 1f) 1f else easeOutBack(spawnRawT)
             if (popScale <= 0.02f) return@forEachIndexed
 
@@ -939,7 +938,7 @@ fun HexBoardCanvas(
         // 5b. Smooth spring-back glide when a dragged stack is released outside a valid cell
         val ret = returningStack
         if (ret != null) {
-            val rawT = ((nowNanos - ret.startTimeNanos) / ret.durationNanos.toFloat()).coerceIn(0f, 1f)
+            val rawT = GameAnimation.progress(nowNanos, ret.startTimeNanos, ret.durationNanos)
             val t = easeOutCubic(rawT)
             val pos = Offset(
                 x = ret.fromPos.x + (ret.toPos.x - ret.fromPos.x) * t,
@@ -986,7 +985,7 @@ fun HexBoardCanvas(
         }
         if (!draggedStack.isNullOrEmpty()) {
             val liftPx = (if (metrics.isTablet) 64f else 76f) * this.density
-            val liftT = easeOutCubic(((nowNanos - dragStartTimeNanos) / 110_000_000f).coerceIn(0f, 1f))
+            val liftT = easeOutCubic(((nowNanos - dragStartTimeNanos) / GameAnimation.nanos(110).toFloat()).coerceIn(0f, 1f))
             val dragPos = dragFingerPos - Offset(0f, liftPx * liftT)
             val baseR = if (dragSource is DragSource.FromTray) trayR else hexR * 0.88f
             val targetDragR = maxOf(hexR * 0.96f, 30f * this.density)
@@ -1071,7 +1070,7 @@ private fun DrawScope.drawBaseHexCached(
                 drawPath(basePath, color = topColor)
             }
             if (isHovered) {
-                val pulse = 0.5f + 0.5f * sin((nowNanos / 1_000_000_000.0) * 8.0).toFloat()
+                val pulse = 0.5f + 0.5f * sin(GameAnimation.seconds(nowNanos) * 8.0).toFloat()
                 val baseHoverW = if (palette.isHighContrast) 5.5f else 4.2f
                 drawPath(
                     basePath,

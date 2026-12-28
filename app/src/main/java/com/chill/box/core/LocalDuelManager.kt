@@ -12,6 +12,7 @@ import android.bluetooth.BluetoothGattServer
 import android.bluetooth.BluetoothGattServerCallback
 import android.bluetooth.BluetoothGattService
 import android.bluetooth.BluetoothManager
+import android.bluetooth.BluetoothStatusCodes
 import android.bluetooth.BluetoothProfile
 import android.bluetooth.le.AdvertiseCallback
 import android.bluetooth.le.AdvertiseData
@@ -301,10 +302,6 @@ class LocalDuelManager(context: Context) {
 
     fun clearError() {
         _state.update { it.copy(errorText = null) }
-    }
-
-    fun showOnlineStatusMessage(msg: String) {
-        _state.update { it.copy(errorText = msg) }
     }
 
     fun onAppBackgrounded() {
@@ -1669,7 +1666,7 @@ class LocalDuelManager(context: Context) {
                 gatt.setCharacteristicNotification(h2c, true)
                 val descOk = runCatching {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                        gatt.writeDescriptor(cccd, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE) == BluetoothGatt.GATT_SUCCESS
+                        gatt.writeDescriptor(cccd, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE) == BluetoothStatusCodes.SUCCESS
                     } else {
                         @Suppress("DEPRECATION")
                         cccd.value = BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
@@ -1809,7 +1806,7 @@ class LocalDuelManager(context: Context) {
         if (server != null && notifyChar != null && remoteClient != null) {
             ok = runCatching {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    server.notifyCharacteristicChanged(remoteClient, notifyChar, false, chunk) == BluetoothGatt.GATT_SUCCESS
+                    server.notifyCharacteristicChanged(remoteClient, notifyChar, false, chunk) == BluetoothStatusCodes.SUCCESS
                 } else {
                     @Suppress("DEPRECATION")
                     notifyChar.value = chunk
@@ -1820,7 +1817,7 @@ class LocalDuelManager(context: Context) {
         } else if (gatt != null && writeChar != null) {
             ok = runCatching {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    gatt.writeCharacteristic(writeChar, chunk, BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT) == BluetoothGatt.GATT_SUCCESS
+                    gatt.writeCharacteristic(writeChar, chunk, BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT) == BluetoothStatusCodes.SUCCESS
                 } else {
                     @Suppress("DEPRECATION")
                     writeChar.value = chunk

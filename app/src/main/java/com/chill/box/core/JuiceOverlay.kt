@@ -82,18 +82,15 @@ fun VictoryConfettiOverlay(
 
     LaunchedEffect(active) {
         startNs = System.nanoTime()
-        val endNs = startNs + 2_600_000_000L
+        val endNs = startNs + GameAnimation.nanos(2600)
         while (true) {
-            val t = withFrameNanos { vsync ->
-                nowNs = vsync
-                vsync
-            }
+            val t = withFrameNanos { System.nanoTime().also { nowNs = it } }
             if (t >= endNs) break
         }
     }
 
     Canvas(modifier = modifier.fillMaxSize()) {
-        val elapsedSec = ((nowNs - startNs) / 1_000_000_000f).coerceIn(0f, 2.6f)
+        val elapsedSec = GameAnimation.seconds(nowNs - startNs).toFloat().coerceIn(0f, 2.6f)
         val fadeAlpha = if (elapsedSec > 1.9f) {
             (1f - (elapsedSec - 1.9f) / 0.7f).coerceIn(0f, 1f)
         } else {

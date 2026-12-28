@@ -1,5 +1,7 @@
 package com.chill.box.games.blockblast
 
+import com.chill.box.core.GameAnimation
+
 import com.chill.box.core.StarEconomy
 
 import android.app.Application
@@ -55,6 +57,7 @@ import com.chill.box.core.FoxMoves
 import com.chill.box.core.GameFoxy
 import com.chill.box.core.HubGame
 import com.chill.box.core.HubSettingsViewModel
+import com.chill.box.core.RecordSoloJourney
 import com.chill.box.core.LocalAppPalette
 import com.chill.box.core.SharedAboutDialog
 import com.chill.box.core.studioComboBloomShader
@@ -68,6 +71,7 @@ import com.chill.box.core.StudioModeMenuScreen
 import com.chill.box.core.StudioModeCardSpec
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.Path
+import com.chill.box.core.BoosterIcon
 import com.chill.box.core.StudioBoosterSpec
 import com.chill.box.core.StudioBoosterDock
 import com.chill.box.core.ChillIconType
@@ -138,7 +142,7 @@ data class ClearingBlockFx(
     val row: Int,
     val color: TileColor,
     val startTimeNanos: Long,
-    val durationNanos: Long = 280_000_000L
+    val durationNanos: Long = GameAnimation.nanos(280)
 )
 
 private data class BlockUndoSnapshot(
@@ -155,7 +159,7 @@ private data class ReturningBlockPiece(
     val fromPos: Offset,
     val toPos: Offset,
     val startTimeNanos: Long,
-    val durationNanos: Long = 200_000_000L
+    val durationNanos: Long = GameAnimation.nanos(200)
 )
 
 data class BlockBlastUiState(
@@ -287,7 +291,8 @@ class BlockBlastViewModel(app: Application) : AndroidViewModel(app) {
         undoStack.clear()
         attemptFailRecorded = false
         val lvl = level.coerceIn(1, digCampaign.totalLevels())
-        val (board, gems) = generateDigBoard(lvl)
+        val rng = Random(63113 + lvl * 31)
+        val (board, gems) = generateDigBoard(lvl, rng)
         _uiState.value = BlockBlastUiState(
             mode = BlockBlastMode.DIG_GEMS,
             classicBestScore = prefs.getInt("best_score", 0),
@@ -297,7 +302,7 @@ class BlockBlastViewModel(app: Application) : AndroidViewModel(app) {
             gemCells = gems,
             isLevelCompleted = false,
             board = board,
-            tray = generateFairTray(board),
+            tray = generateFairTray(board, rng, guide = lvl <= 25),
             score = 0,
             bestScore = prefs.getInt("dig_best_score", 0),
             comboStreak = 0,
@@ -443,7 +448,7 @@ class BlockBlastViewModel(app: Application) : AndroidViewModel(app) {
             gemCells = emptySet(),
             isLevelCompleted = false,
             board = emptyBoard,
-            tray = generateFairTray(emptyBoard),
+            tray = generateFairTray(emptyBoard, guide = duelRng == null),
             score = 0,
             bestScore = best,
             comboStreak = 0,
@@ -463,11 +468,11 @@ class BlockBlastViewModel(app: Application) : AndroidViewModel(app) {
         saveSession()
     }
 
-    private fun generateDigBoard(level: Int): Pair<List<TileColor?>, Set<Int>> {
+    private fun generateDigBoard(level: Int, rng: Random): Pair<List<TileColor?>, Set<Int>> {
         val board = MutableList<TileColor?>(GRID_SIZE * GRID_SIZE) { null }
         val difficulty = CampaignDifficulty.blockDig(level)
         val palette = listOf(TileColor.COCOA, TileColor.CLAY, TileColor.INDIGO, TileColor.POWDER_BLUE, TileColor.LAVENDER)
-        val slots = (GRID_SIZE until board.size).shuffled(Random)
+        val slots = (GRID_SIZE until board.size).shuffled(rng)
         val gemSlots = if (level <= 16) slots.filter { it / GRID_SIZE in 5..7 } else slots
         val gems = linkedSetOf<Int>()
         val rowFill = IntArray(GRID_SIZE)
@@ -518,7 +523,7 @@ class BlockBlastViewModel(app: Application) : AndroidViewModel(app) {
         when (type) {
             BlockBooster.REFRESH_TRAY -> {
                 val useFree = cur.refreshCount > 0
-                if (!useFree && !hubVm.trySpendStars(StarEconomy.BASIC)) {
+                if (!useFree && !hubVm.trySpendStars(StarEconomy.BASIC, if (duelRng == null) HubGame.BLOCK_BLAST else null)) {
                     hubVm.playBlockedBump()
                     showTempBanner(t("Подкопим? Нужно ${StarEconomy.BASIC} ⭐", "Let’s save up! Need ${StarEconomy.BASIC} ⭐"))
                     return
@@ -605,7 +610,7 @@ class BlockBlastViewModel(app: Application) : AndroidViewModel(app) {
         }
         val price = if (armed == BlockBooster.HAMMER_3X3) StarEconomy.AREA else StarEconomy.LINE
         val useFree = if (armed == BlockBooster.HAMMER_3X3) cur.hammerCount > 0 else cur.zapRowCount > 0
-        if (!useFree && !hubVm.trySpendStars(price)) {
+        if (!useFree && !hubVm.trySpendStars(price, if (duelRng == null) HubGame.BLOCK_BLAST else null)) {
             hubVm.playBlockedBump()
             _uiState.update { it.copy(activeBooster = null) }
             showTempBanner(t("Подкопим? Нужно $price ⭐", "Let’s save up! Need $price ⭐"))
@@ -627,7 +632,7 @@ class BlockBlastViewModel(app: Application) : AndroidViewModel(app) {
             nextGems.remove(idx)
         }
         val digWon = cur.mode == BlockBlastMode.DIG_GEMS && nextGems.isEmpty()
-        if (digWon) hubVm.addStars(StarEconomy.BLOCK_DIG)
+        if (digWon) hubVm.awardOnce("campaign_blocks_" + cur.digLevel, StarEconomy.campaign(StarEconomy.BLOCK_DIG, cur.digLevel), HubGame.BLOCK_BLAST)
         val digPlan = if (digWon && duelRng == null) {
             attemptFailRecorded = false
             digCampaign.onLevelCompleted(cur.digLevel)
@@ -668,7 +673,7 @@ class BlockBlastViewModel(app: Application) : AndroidViewModel(app) {
         }
         val ids = fx.map { it.id }.toSet()
         viewModelScope.launch {
-            delay(310L)
+            delay(GameAnimation.millis(310))
             _uiState.update { st -> st.copy(clearingFx = st.clearingFx.filterNot { it.id in ids }) }
         }
         clearBannerLater(banner)
@@ -745,20 +750,26 @@ class BlockBlastViewModel(app: Application) : AndroidViewModel(app) {
         val digWon = cur.mode == BlockBlastMode.DIG_GEMS && nextGems.isEmpty()
 
         val newCombo = if (linesCleared > 0) cur.comboStreak + 1 else 0
+        if (duelRng == null) hubVm.recordMove(HubGame.BLOCK_BLAST, linesCleared, newCombo)
         val linePoints = if (linesCleared > 0) {
             linesCleared * 10 * linesCleared + newCombo * 15
         } else {
             0
         }
         val gained = piece.cells.size + linePoints
-        if (linesCleared > 0) hubVm.addStars(linesCleared * 2 + (newCombo - 1).coerceIn(0, 3))
+        if (linesCleared > 0) hubVm.addStars(linesCleared * 2 + (newCombo - 1).coerceIn(0, 3), if (duelRng == null) HubGame.BLOCK_BLAST else null)
         val newScore = cur.score + gained
         val newBest = maxOf(cur.bestScore, newScore)
 
         val placedCoords = piece.cells.mapTo(HashSet()) { (dc, dr) -> (anchorCol + dc) to (anchorRow + dr) }
         val nextTray = cur.tray.toMutableList().apply { this[slotIndex] = null }
         val refilledTray = nextTray.all { it == null }
-        val finalTray = if (refilledTray) generateFairTray(nextBoard) else nextTray
+        val finalTray = if (refilledTray) {
+            generateFairTray(nextBoard, guide = when (cur.mode) {
+                BlockBlastMode.DIG_GEMS -> cur.digLevel <= 25
+                BlockBlastMode.CLASSIC -> duelRng == null && newScore < 100
+            })
+        } else nextTray
         val gameOver = !digWon && !hasAnyValidMove(finalTray, nextBoard)
         val trueDeadlock = gameOver && !canOneStepUndoHelp(cur.board, cur.tray)
 
@@ -770,7 +781,7 @@ class BlockBlastViewModel(app: Application) : AndroidViewModel(app) {
         }
 
         when {
-            digWon -> { hubVm.playVictoryChime(); hubVm.addStars(StarEconomy.BLOCK_DIG) }
+            digWon -> { hubVm.playVictoryChime(); hubVm.awardOnce("campaign_blocks_" + cur.digLevel, StarEconomy.campaign(StarEconomy.BLOCK_DIG, cur.digLevel), HubGame.BLOCK_BLAST) }
             gameOver -> hubVm.playDeadlock()
             linesCleared >= 3 -> hubVm.playVictoryChime()
             linesCleared > 0 -> hubVm.playClearPop()
@@ -816,7 +827,7 @@ class BlockBlastViewModel(app: Application) : AndroidViewModel(app) {
         if (fxToAdd.isNotEmpty()) {
             val ids = fxToAdd.map { it.id }.toSet()
             viewModelScope.launch {
-                delay(310L)
+                delay(GameAnimation.millis(310))
                 _uiState.update { st -> st.copy(clearingFx = st.clearingFx.filterNot { it.id in ids }) }
             }
         }
@@ -831,12 +842,24 @@ class BlockBlastViewModel(app: Application) : AndroidViewModel(app) {
         return true
     }
 
-    private fun generateFairTray(board: List<TileColor?>, rng: Random = duelRng ?: Random): List<BlockPiece?> {
+    private fun generateFairTray(board: List<TileColor?>, rng: Random = duelRng ?: Random, guide: Boolean = false): List<BlockPiece?> {
         val occupiedRatio = board.count { it != null } / (GRID_SIZE * GRID_SIZE).toFloat()
         val preferCompact = occupiedRatio > 0.55f
         // Generate 3 pieces with 3 distinct colors and ensure at least one fits on the board
         val distinctColors = TileColor.entries.shuffled(rng).take(3)
         val result = MutableList<BlockPiece?>(3) { idx -> BlockShapes.randomPiece(preferCompact, distinctColors[idx], rng) }
+        if (guide) {
+            // Reserve a non-overlapping placement for each suggested piece.
+            val reserved = board.toMutableList()
+            for (i in result.indices) {
+                for (piece in listOfNotNull(result[i], BlockShapes.create(0, distinctColors[i]))) {
+                    val anchor = reserved.indices.firstOrNull { canPlace(piece, it % GRID_SIZE, it / GRID_SIZE, reserved) } ?: continue
+                    result[i] = piece
+                    for ((col, row) in piece.cells) reserved[anchor + row * GRID_SIZE + col] = piece.color
+                    break
+                }
+            }
+        }
         if (!hasAnyValidMove(result, board)) {
             for (shapeId in listOf(0, 1, 2, 7, 8, 3, 4)) {
                 val cand = BlockShapes.create(shapeId, distinctColors[0])
@@ -857,6 +880,9 @@ class BlockBlastViewModel(app: Application) : AndroidViewModel(app) {
         }
         return false
     }
+
+    fun onlyOnePieceFits(tray: List<BlockPiece?>, board: List<TileColor?>): Boolean =
+        tray.count { it != null } > 1 && tray.count { it != null && canFitAnywhere(it, board) } == 1
 
     private fun hasAnyValidMove(tray: List<BlockPiece?>, board: List<TileColor?>): Boolean {
         return tray.any { p -> p != null && canFitAnywhere(p, board) }
@@ -990,6 +1016,7 @@ fun BlockBlastHost(
     hubVm: HubSettingsViewModel,
     maxSupportedRefreshHz: Int,
     duelSeed: Long? = null,
+    resumeMode: String? = null,
     onOpenDuel: () -> Unit = {},
     onExitToHub: () -> Unit
 ) {
@@ -1003,6 +1030,15 @@ fun BlockBlastHost(
     val isDuel = duelSeed != null
     val duelState by hubVm.duelState.collectAsState()
     var inModeMenu by rememberSaveable(duelSeed) { mutableStateOf(duelSeed == null) }
+    LaunchedEffect(resumeMode, duelSeed) {
+        if (duelSeed == null && resumeMode != null) {
+            BlockBlastMode.entries.firstOrNull { it.name == resumeMode }?.let {
+                vm.selectMode(it)
+                inModeMenu = false
+            }
+        }
+    }
+    RecordSoloJourney(hubVm, HubGame.BLOCK_BLAST, state.mode.name, duelSeed == null && !inModeMenu, state.bestScore.takeIf { state.mode == BlockBlastMode.CLASSIC })
     LaunchedEffect(duelSeed) {
         if (duelSeed != null) { inModeMenu = false; vm.startDuel(duelSeed) }
     }
@@ -1028,7 +1064,7 @@ fun BlockBlastHost(
             classicMode = StudioModeCardSpec(
                 title = tr("Классика 8×8", "Classic 8×8"),
                 badge = tr("КЛАССИКА", "CLASSIC"),
-                subtitle = tr("Ставь фигуры на сетку, сжигай ряды и столбцы на максимальный рекорд.", "Place shapes on the grid and clear rows & columns for high score."),
+                subtitle = tr("Очищай линии. Если ни одна фигура не помещается — тупик.", "Clear lines. If no remaining piece fits, you’re stuck."),
                 statusText = if (state.classicBestScore > 0) tr("Рекорд: ${state.classicBestScore} • Текущий: ${state.classicCurrentScore}", "Best: ${state.classicBestScore} • Now: ${state.classicCurrentScore}") else tr("Спокойная классика 8×8", "Relaxed 8×8 classic"),
                 icon = ChillIconType.GRID_BLOCKS,
                 isChallenge = false,
@@ -1040,7 +1076,7 @@ fun BlockBlastHost(
             ),
             challengeMode = StudioModeCardSpec(
                 title = tr("Раскопки 8×8", "Gem Dig 8×8"),
-                badge = tr("УРОВНИ +${StarEconomy.BLOCK_DIG} ⭐", "LEVELS +${StarEconomy.BLOCK_DIG} ⭐"),
+                badge = tr("УРОВНИ от ${StarEconomy.BLOCK_DIG} ⭐", "LEVELS ${StarEconomy.BLOCK_DIG}+ ⭐"),
                 subtitle = tr("На поле зарыты кристаллы! Сжигай линии с кристаллами, чтобы пройти уровень.", "Gems are buried on the grid! Clear lines containing gems to win."),
                 statusText = tr("Уровень ${state.menuDigLevel}", "Level ${state.menuDigLevel}"),
                 icon = ChillIconType.GEM,
@@ -1100,19 +1136,16 @@ fun BlockBlastHost(
     }
     val hasClearing = state.clearingFx.isNotEmpty()
     LaunchedEffect(hasClearing, state.lastClearStartNanos, state.traySpawnNanos, state.lastPlaceNanos, draggingSlot, returningPiece) {
-        val clearPopEnd = if (state.lastClearStartNanos > 0L) state.lastClearStartNanos + 580_000_000L else 0L
-        val trayEnd = maxOf(state.traySpawnNanos + 440_000_000L, clearPopEnd)
-        val placeEnd = state.lastPlaceNanos + 240_000_000L
-        val liftEnd = if (draggingSlot != null) dragStartNanos + 130_000_000L else 0L
+        val clearPopEnd = if (state.lastClearStartNanos > 0L) state.lastClearStartNanos + GameAnimation.nanos(580) else 0L
+        val trayEnd = maxOf(state.traySpawnNanos + GameAnimation.nanos(440), clearPopEnd)
+        val placeEnd = state.lastPlaceNanos + GameAnimation.nanos(240)
+        val liftEnd = if (draggingSlot != null) dragStartNanos + GameAnimation.nanos(130) else 0L
         val retEnd = returningPiece?.let { it.startTimeNanos + it.durationNanos } ?: 0L
         val maxEnd = maxOf(trayEnd, placeEnd, liftEnd, retEnd)
         if (!hasClearing && System.nanoTime() >= maxEnd) return@LaunchedEffect
         while (true) {
             signalMotion()
-            val now = withFrameNanos { vsync ->
-                frameTimeNanos = vsync
-                vsync
-            }
+            val now = withFrameNanos { System.nanoTime().also { frameTimeNanos = it } }
             val ret = returningPiece
             if (ret != null && now - ret.startTimeNanos >= ret.durationNanos) {
                 returningPiece = null
@@ -1211,7 +1244,7 @@ fun BlockBlastHost(
                                     } else {
                                         val piece = latestState.tray.getOrNull(hitSlot)
                                         if (piece != null) {
-                                            val liftT = ChillMotion.easeOutCubic(((System.nanoTime() - dragStartNanos) / 110_000_000f).coerceIn(0f, 1f))
+                                            val liftT = ChillMotion.easeOutCubic(((System.nanoTime() - dragStartNanos) / GameAnimation.nanos(110).toFloat()).coerceIn(0f, 1f))
                                             val releasePos = dragFinger - Offset(0f, liftPx * liftT)
                                             val retNs = System.nanoTime()
                                             frameTimeNanos = retNs
@@ -1321,7 +1354,7 @@ fun BlockBlastHost(
                                     drawBlockBlastWell(x, y, s, palette)
                                 } else {
                                     val placeBounce = if (bouncing && (c to r) in state.lastPlacedCells) {
-                                        val pt = ((frameTimeNanos - state.lastPlaceNanos) / 210_000_000f).coerceIn(0f, 1f)
+                                        val pt = ((frameTimeNanos - state.lastPlaceNanos) / GameAnimation.nanos(210).toFloat()).coerceIn(0f, 1f)
                                         if (pt < 1f) 1f + ChillMotion.dampedBounce(pt, frequency = 1.6, decay = 5.0) * 0.14f else 1f
                                     } else {
                                         1f
@@ -1353,7 +1386,7 @@ fun BlockBlastHost(
                             }
                         }
                     }
-                    if (state.lastPlaceNanos>0L && frameTimeNanos-state.lastPlaceNanos<210_000_000L)
+                    if (state.lastPlaceNanos>0L && frameTimeNanos-state.lastPlaceNanos<GameAnimation.nanos(210))
                         paintCells(true)
                     else cachedBoard(cellsLayer) { paintCells(false) }
 
@@ -1379,7 +1412,7 @@ fun BlockBlastHost(
 
                     // 3. Clearing line animations
                     for (fx in state.clearingFx) {
-                        val t = ((frameTimeNanos - fx.startTimeNanos) / fx.durationNanos.toFloat()).coerceIn(0f, 1f)
+                        val t = GameAnimation.progress(frameTimeNanos, fx.startTimeNanos, fx.durationNanos)
                         val ease = 1f - (1f - t) * (1f - t)
                         val scale = 1f - ease * 0.65f
                         val s = (cell - gap) * scale
@@ -1409,7 +1442,7 @@ fun BlockBlastHost(
 
                     // 3b. Floating outlined "+N" score popup above cleared lines!
                     if (palette.areEffectsEnabled && state.lastClearGain > 0 && state.lastClearStartNanos > 0L) {
-                        val popT = ((frameTimeNanos - state.lastClearStartNanos) / 560_000_000f).coerceIn(0f, 1f)
+                        val popT = ((frameTimeNanos - state.lastClearStartNanos) / GameAnimation.nanos(560).toFloat()).coerceIn(0f, 1f)
                         if (popT < 1f) {
                             val label = if (state.comboStreak >= 2) "+${state.lastClearGain} ×${state.comboStreak}!" else "+${state.lastClearGain}"
                             drawFloatingScorePopup(
@@ -1428,8 +1461,8 @@ fun BlockBlastHost(
                     layout.trayCenters.forEachIndexed { idx, center ->
                         val piece = state.tray.getOrNull(idx) ?: return@forEachIndexed
                         if (draggingSlot == idx || returningPiece?.slotIndex == idx) return@forEachIndexed
-                        val staggerNs = idx * 55_000_000L
-                        val spawnRaw = ((frameTimeNanos - state.traySpawnNanos - staggerNs) / 260_000_000f).coerceIn(0f, 1f)
+                        val staggerNs = idx * GameAnimation.nanos(55)
+                        val spawnRaw = ((frameTimeNanos - state.traySpawnNanos - staggerNs) / GameAnimation.nanos(260).toFloat()).coerceIn(0f, 1f)
                         val popScale = if (state.traySpawnNanos == 0L || spawnRaw >= 1f) 1f else ChillMotion.easeOutBack(spawnRaw)
                         if (popScale <= 0.03f) return@forEachIndexed
 
@@ -1460,7 +1493,7 @@ fun BlockBlastHost(
                     // 4b. Smooth spring-back return glide if released on invalid position
                     val ret = returningPiece
                     if (ret != null) {
-                        val rt = ChillMotion.easeOutCubic(((frameTimeNanos - ret.startTimeNanos) / ret.durationNanos.toFloat()).coerceIn(0f, 1f))
+                        val rt = ChillMotion.easeOutCubic(GameAnimation.progress(frameTimeNanos, ret.startTimeNanos, ret.durationNanos))
                         val pos = Offset(
                             x = ret.fromPos.x + (ret.toPos.x - ret.fromPos.x) * rt,
                             y = ret.fromPos.y + (ret.toPos.y - ret.fromPos.y) * rt
@@ -1493,7 +1526,7 @@ fun BlockBlastHost(
                     // 5. Dragged piece floating smoothly above finger with 110ms pickup lift & scale
                     if (activePiece != null) {
                         val liftPx = (if (fullScreenSplit) 56f else 74f) * this.density
-                        val liftT = ChillMotion.easeOutCubic(((frameTimeNanos - dragStartNanos) / 110_000_000f).coerceIn(0f, 1f))
+                        val liftT = ChillMotion.easeOutCubic(((frameTimeNanos - dragStartNanos) / GameAnimation.nanos(110).toFloat()).coerceIn(0f, 1f))
                         val lifted = dragFinger - Offset(0f, liftPx * liftT)
                         val maxDim = maxOf(activePiece.cols, activePiece.rows).coerceAtLeast(1)
                         val startCell = minOf(
@@ -1524,7 +1557,7 @@ fun BlockBlastHost(
 
             val bbBoosters = listOf(
                 StudioBoosterSpec(
-                    icon = ChillIconType.HAMMER,
+                    icon = BoosterIcon.BLOCK_AREA,
                     title = tr("Очистить 3×3", "Clear 3×3"),
                     count = state.hammerCount,
                     price = StarEconomy.AREA,
@@ -1532,7 +1565,7 @@ fun BlockBlastHost(
                     onClick = { vm.onBoosterClicked(BlockBooster.HAMMER_3X3, hubVm) }
                 ),
                 StudioBoosterSpec(
-                    icon = ChillIconType.REFRESH_TRAY,
+                    icon = BoosterIcon.BLOCK_NEW,
                     title = tr("Новые фигуры", "New pieces"),
                     count = state.refreshCount,
                     price = StarEconomy.BASIC,
@@ -1540,7 +1573,7 @@ fun BlockBlastHost(
                     onClick = { vm.onBoosterClicked(BlockBooster.REFRESH_TRAY, hubVm) }
                 ),
                 StudioBoosterSpec(
-                    icon = ChillIconType.LINE_ZAP,
+                    icon = BoosterIcon.BLOCK_ROW,
                     title = tr("Очистить ряд", "Clear row"),
                     count = state.zapRowCount,
                     price = StarEconomy.LINE,
@@ -1548,12 +1581,16 @@ fun BlockBlastHost(
                     onClick = { vm.onBoosterClicked(BlockBooster.ZAP_ROW, hubVm) }
                 )
             )
+            val oneFits = !isDuel && state.mode == BlockBlastMode.CLASSIC &&
+                state.clearingFx.isEmpty() && remember(state.board, state.tray) {
+                    vm.onlyOnePieceFits(state.tray, state.board)
+                }
             val bbStatusText = when (state.activeBooster) {
                 BlockBooster.HAMMER_3X3 -> tr("🔨 Выбери центр квадрата 3×3", "🔨 Tap to clear a 3×3 square")
                 BlockBooster.ZAP_ROW -> tr("⚡ Коснись ряда — сожжём его", "⚡ Tap a row and I’ll zap it")
-                else -> state.statusBanner ?: if (state.mode == BlockBlastMode.DIG_GEMS) tr("Откопаем все золотые кристаллы!", "Dig up every golden gem!") else tr("Перетащи фигуру на поле 8×8", "Drag a piece onto the 8×8 board")
+                else -> state.statusBanner ?: if (state.mode == BlockBlastMode.DIG_GEMS) tr("Откопаем все золотые кристаллы!", "Dig up every golden gem!") else if (oneFits) tr("Влезает одна фигура", "Only one piece fits") else tr("Перетащи фигуру на поле 8×8", "Drag a piece onto the 8×8 board")
             }
-            val bbStatusAccent = state.activeBooster != null || state.statusBanner != null
+            val bbStatusAccent = oneFits || state.activeBooster != null || state.statusBanner != null
 
             val maxHeightDp = maxHeight.value
             if (isLandscapeSplit) {
@@ -1705,7 +1742,7 @@ fun BlockBlastHost(
                     textContentColor = palette.textPrimary,
                     shape = palette.shape(28.dp),
                     title = { MascotDialogTitle(pose = MascotPose.NEXT_LEVEL, title = tr("Уровень ${state.digLevel} позади!", "Level ${state.digLevel} cleared!"), subtitle = tr("Вот это у тебя чутьё!", "You’ve got a nose for treasure!"), mascotSize = 78.dp) },
-                    text = { Text(tr("Все кристаллы нашлись! Я даже лапы не успел испачкать. В копилку +${StarEconomy.BLOCK_DIG} ⭐.", "Every gem’s accounted for! I didn’t even get my paws dirty. +${StarEconomy.BLOCK_DIG} ⭐ in the bank."), fontSize = 16.sp) },
+                    text = { Text(tr("Все кристаллы нашлись! Я даже лапы не успел испачкать. За первое прохождение +${StarEconomy.campaign(StarEconomy.BLOCK_DIG, state.digLevel)} ⭐.", "Every gem’s accounted for! I didn’t even get my paws dirty. +${StarEconomy.campaign(StarEconomy.BLOCK_DIG, state.digLevel)} ⭐ on the first clear."), fontSize = 16.sp) },
                     confirmButton = {
                         TactilePrimaryButton(
                             text = if (hasPending) tr("Далее →", "Continue →") else tr("Уровень $nextNum", "Level $nextNum"),

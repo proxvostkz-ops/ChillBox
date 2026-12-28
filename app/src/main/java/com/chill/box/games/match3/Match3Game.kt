@@ -1,5 +1,7 @@
 package com.chill.box.games.match3
 
+import com.chill.box.core.GameAnimation
+
 import com.chill.box.core.StarEconomy
 
 import android.app.Application
@@ -64,6 +66,7 @@ import com.chill.box.core.FoxMoves
 import com.chill.box.core.GameFoxy
 import com.chill.box.core.HubGame
 import com.chill.box.core.HubSettingsViewModel
+import com.chill.box.core.RecordSoloJourney
 import com.chill.box.core.LocalAppPalette
 import com.chill.box.core.SharedAboutDialog
 import com.chill.box.core.studioComboBloomShader
@@ -79,6 +82,7 @@ import com.chill.box.core.StudioModeMenuScreen
 import com.chill.box.core.StudioModeCardSpec
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.material3.AlertDialog
+import com.chill.box.core.BoosterIcon
 import com.chill.box.core.StudioBoosterSpec
 import com.chill.box.core.StudioBoosterDock
 import com.chill.box.core.ChillIconType
@@ -132,10 +136,22 @@ private val M3_COLORS = listOf(
     TileColor.SAGE,
     TileColor.BUTTER,
     TileColor.LAVENDER,
-    TileColor.APRICOT
+    TileColor.APRICOT,
+    TileColor.CLAY,
+    TileColor.CRIMSON
 )
 
-enum class GemSpecial { NONE, STRIPE_H, STRIPE_V, BOMB, COLOR }
+private const val BASE_GEM_COUNT = 6
+
+// Only new gems change. A cascade never repaints a gem the player was planning to use.
+internal fun gemVariety(mode: Match3Mode, duel: Boolean, score: Int): Int = when {
+    duel || mode != Match3Mode.CLASSIC -> BASE_GEM_COUNT
+    score >= 4500 -> 8
+    score >= 1500 -> 7
+    else -> BASE_GEM_COUNT
+}
+
+enum class GemSpecial { NONE, STRIPE_H, STRIPE_V, BOMB }
 
 enum class Match3Mode(val prefPrefix: String, val titleRu: String, val titleEn: String) {
     CLASSIC("", "Три в ряд", "Match 3"),
@@ -157,14 +173,16 @@ data class SwapAnim(
     val gemB: GemCell,
     val isRevert: Boolean,
     val startTimeNanos: Long,
-    val durationNanos: Long = 165_000_000L
+    val durationNanos: Long = GameAnimation.nanos(165)
 )
+
+data class GemBlastFx(val index: Int, val radius: Int, val startTimeNanos: Long)
 
 data class PopGemFx(
     val index: Int,
     val gem: GemCell,
     val startTimeNanos: Long,
-    val durationNanos: Long = 220_000_000L
+    val durationNanos: Long = GameAnimation.nanos(220)
 )
 
 data class FallGemFx(
@@ -173,7 +191,7 @@ data class FallGemFx(
     val toRow: Int,
     val gem: GemCell,
     val startTimeNanos: Long,
-    val durationNanos: Long = 210_000_000L
+    val durationNanos: Long = GameAnimation.nanos(210)
 )
 
 private data class Match3Undo(
@@ -202,6 +220,7 @@ data class Match3UiState(
     val isAnimating: Boolean = false,
     val swapAnim: SwapAnim? = null,
     val poppingFx: List<PopGemFx> = emptyList(),
+    val blastFx: List<GemBlastFx> = emptyList(),
     val lastMatchGain: Int = 0,
     val lastMatchCombo: Int = 1,
     val lastMatchCenterIdx: Int = 27,
@@ -523,7 +542,7 @@ class Match3ViewModel(app: Application) : AndroidViewModel(app) {
     fun showHint(hubVm: HubSettingsViewModel) {
         val cur = _uiState.value
         if (cur.isAnimating || cur.noMoves) return
-        val move = findPlayableGemMove(cur.board) ?: return
+        val move = findPlayableGemMove(cur.board, cur.mode) ?: return
         hubVm.playTileTick(3)
         _uiState.update { it.copy(hintPair = move, hintStartTimeNanos = System.nanoTime()) }
     }
@@ -535,12 +554,12 @@ class Match3ViewModel(app: Application) : AndroidViewModel(app) {
             Match3Booster.SHUFFLE -> {
                 val price = StarEconomy.BASIC
                 val useFree = cur.shuffleCount > 0
-                if (!useFree && !hubVm.trySpendStars(price)) {
+                if (!useFree && !hubVm.trySpendStars(price, if (duelRng == null) HubGame.MATCH_THREE else null)) {
                     hubVm.playBlockedBump()
                     showTempBanner(t("Подкопим? Нужно $price ⭐", "Let’s save up! Need $price ⭐"))
                     return
                 }
-                val fresh = generatePlayableBoard()
+                val fresh = generatePlayableBoard(colors = gemVariety(cur.mode, duelRng != null, cur.score))
                 hubVm.playClearPop()
                 _uiState.update { st ->
                     st.copy(
@@ -597,7 +616,7 @@ class Match3ViewModel(app: Application) : AndroidViewModel(app) {
         val cur = _uiState.value
         val price = if (booster == Match3Booster.HAMMER) StarEconomy.UTILITY else StarEconomy.MAJOR
         val useFree = if (booster == Match3Booster.HAMMER) cur.hammerCount > 0 else cur.bombCount > 0
-        if (!useFree && !hubVm.trySpendStars(price)) {
+        if (!useFree && !hubVm.trySpendStars(price, if (duelRng == null) HubGame.MATCH_THREE else null)) {
             hubVm.playBlockedBump()
             _uiState.update { it.copy(activeBooster = null) }
             showTempBanner(t("Подкопим? Нужно $price ⭐", "Let’s save up! Need $price ⭐"))
@@ -649,11 +668,12 @@ class Match3ViewModel(app: Application) : AndroidViewModel(app) {
             val gained = pops.size * 15
             val nextScore = _uiState.value.score + gained
             val nextBest = maxOf(_uiState.value.bestScore, nextScore)
+            val refillColors = gemVariety(cur.mode, duelRng != null, nextScore)
             if (booster == Match3Booster.BOMB_3X3) hubVm.playVictoryChime() else hubVm.playClearPop()
             val bText = if (booster == Match3Booster.BOMB_3X3) t("💣 Ба-бах! Взрыв 3×3! +$gained", "💣 Boom! 3×3 blast! +$gained") else t("🔨 Хрусть! +$gained", "🔨 Crunch! +$gained")
 
             val wonIce = cur.mode == Match3Mode.ICE_CAMPAIGN && nextIce.all { it == 0 }
-            if (wonIce) { hubVm.playVictoryChime(); hubVm.addStars(StarEconomy.MATCH_ICE) }
+            if (wonIce) { hubVm.playVictoryChime(); if (duelRng == null) hubVm.awardOnce("campaign_match_" + cur.iceLevel, StarEconomy.campaign(StarEconomy.MATCH_ICE, cur.iceLevel), HubGame.MATCH_THREE) }
             val icePlan = if (wonIce && duelRng == null) {
                 attemptFailRecorded = false
                 iceCampaign.onLevelCompleted(cur.iceLevel)
@@ -676,7 +696,7 @@ class Match3ViewModel(app: Application) : AndroidViewModel(app) {
                     statusBanner = bText
                 )
             }
-            delay(225L)
+            delay(GameAnimation.millis(225))
 
             // Gravity & refill
             val fallStartNs = System.nanoTime()
@@ -694,7 +714,7 @@ class Match3ViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 var spawnOffset = 1
                 while (writeRow >= 0) {
-                    val fresh = GemCell((duelRng ?: Random).nextInt(M3_COLORS.size), GemSpecial.NONE)
+                    val fresh = GemCell((duelRng ?: Random).nextInt(refillColors), GemSpecial.NONE)
                     nextBoard[writeRow * M3_SIZE + c] = fresh
                     falls.add(FallGemFx(c, -spawnOffset.toFloat(), writeRow, fresh, fallStartNs))
                     spawnOffset++
@@ -702,8 +722,8 @@ class Match3ViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
             _uiState.update { it.copy(board = nextBoard.toList(), poppingFx = emptyList(), fallingFx = falls) }
-            delay(220L)
-            val stuck = !wonIce && findPlayableGemMove(nextBoard) == null
+            delay(GameAnimation.millis(220))
+            val stuck = !wonIce && findPlayableGemMove(nextBoard, cur.mode) == null
             _uiState.update { it.copy(board = nextBoard, noMoves = stuck, fallingFx = emptyList(), isAnimating = false) }
             saveSession()
             clearBannerLater(bText)
@@ -723,7 +743,7 @@ class Match3ViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
 
-        if (cur.board[idx]?.special != GemSpecial.NONE) {
+        if (cur.mode.tapActivatesBonus && cur.board[idx]?.special != GemSpecial.NONE) {
             attemptSwap(idx, idx, hubVm)
             return
         }
@@ -770,10 +790,12 @@ class Match3ViewModel(app: Application) : AndroidViewModel(app) {
         swappedBoard[a] = gemB
         swappedBoard[b] = gemA
 
-        val singleSpecial = a == b && gemA.special != GemSpecial.NONE
+        val singleSpecial = a == b && cur.mode.tapActivatesBonus && gemA.special != GemSpecial.NONE
+        if (!singleSpecial && abs(a % M3_SIZE - b % M3_SIZE) + abs(a / M3_SIZE - b / M3_SIZE) != 1) return
         val bothSpecial = a != b && gemA.special != GemSpecial.NONE && gemB.special != GemSpecial.NONE
         val runs = if (singleSpecial) emptyList() else findMatchRuns(swappedBoard)
-        val valid = singleSpecial || bothSpecial || runs.isNotEmpty()
+        val valid = if (cur.mode.tapActivatesBonus) singleSpecial || bothSpecial || runs.isNotEmpty()
+            else bothSpecial || (gemA.colorIndex != gemB.colorIndex && runs.any { a in it.indices || b in it.indices })
 
         animJob?.cancel()
         animJob = viewModelScope.launch {
@@ -787,7 +809,7 @@ class Match3ViewModel(app: Application) : AndroidViewModel(app) {
             }
             if (!singleSpecial) {
                 hubVm.playTileTick(1)
-                delay(170L)
+                delay(GameAnimation.millis(170))
             }
 
             if (!valid) {
@@ -797,7 +819,7 @@ class Match3ViewModel(app: Application) : AndroidViewModel(app) {
                         swapAnim = SwapAnim(a, b, gemB, gemA, isRevert = true, startTimeNanos = System.nanoTime())
                     )
                 }
-                delay(170L)
+                delay(GameAnimation.millis(170))
                 _uiState.update { it.copy(isAnimating = false, swapAnim = null) }
                 return@launch
             }
@@ -822,6 +844,8 @@ class Match3ViewModel(app: Application) : AndroidViewModel(app) {
             while (true) {
                 val clearSet = HashSet<Int>()
                 val spawnSpecials = HashMap<Int, GemCell>()
+                val mergedSpecials = HashSet<Int>(2)
+                val blastRadii = linkedMapOf<Int, Int>()
 
                 if (singleSpecial && combo == 0) {
                     clearSet.add(a)
@@ -829,36 +853,14 @@ class Match3ViewModel(app: Application) : AndroidViewModel(app) {
                     initialSpecialCombo = false
                     clearSet.add(a)
                     clearSet.add(b)
-                    if (gemA.special == GemSpecial.COLOR || gemB.special == GemSpecial.COLOR) {
-                        // Both gems resolve their own effects during chain expansion below.
-                    } else if (gemA.special == GemSpecial.BOMB || gemB.special == GemSpecial.BOMB) {
-                        val cr = b / M3_SIZE
-                        val cc = b % M3_SIZE
-                        val radius = if (gemA.special == GemSpecial.BOMB && gemB.special == GemSpecial.BOMB) 2 else 1
-                        for (dr in -radius..radius) {
-                            for (dc in -radius..radius) {
-                                val nr = cr + dr
-                                val nc = cc + dc
-                                if (nr in 0 until M3_SIZE && nc in 0 until M3_SIZE) {
-                                    clearSet.add(nr * M3_SIZE + nc)
-                                }
-                            }
-                        }
-                        // Also cross row & col if paired with stripe
-                        if (gemA.special != GemSpecial.BOMB || gemB.special != GemSpecial.BOMB) {
-                            for (k in 0 until M3_SIZE) {
-                                clearSet.add(cr * M3_SIZE + k)
-                                clearSet.add(k * M3_SIZE + cc)
-                            }
-                        }
-                    } else {
-                        // Two stripes -> clean full cross at b
-                        val cr = b / M3_SIZE
-                        val cc = b % M3_SIZE
-                        for (k in 0 until M3_SIZE) {
-                            clearSet.add(cr * M3_SIZE + k)
-                            clearSet.add(k * M3_SIZE + cc)
-                        }
+                    clearSet.addAll(combinedGemArea(b, gemA.special, gemB.special))
+                    if (gemA.special == gemB.special ||
+                        (gemA.special != GemSpecial.BOMB && gemB.special != GemSpecial.BOMB)
+                    ) {
+                        // The merged effect consumes both gems at the destination.
+                        mergedSpecials.add(a)
+                        mergedSpecials.add(b)
+                        if (gemA.special == GemSpecial.BOMB) blastRadii[b] = 2
                     }
                 } else {
                     val foundRuns = findMatchRuns(workingBoard)
@@ -884,60 +886,22 @@ class Match3ViewModel(app: Application) : AndroidViewModel(app) {
 
                     for (run in foundRuns) {
                         if (run in handledRuns) continue
-                        if (run.indices.size >= 5) {
-                            val target = run.indices.firstOrNull { it in preferredSpawns } ?: run.indices[run.indices.size / 2]
-                            spawnSpecials[target] = GemCell(run.colorIndex, GemSpecial.COLOR)
-                        } else if (run.indices.size == 4) {
-                            val target = run.indices.firstOrNull { it in preferredSpawns } ?: run.indices[1]
-                            val sp = if (run.horizontal) GemSpecial.STRIPE_V else GemSpecial.STRIPE_H
-                            spawnSpecials[target] = GemCell(run.colorIndex, sp)
-                        }
+                        val special = specialForGemLine(run.indices.size, run.horizontal)
+                        if (special == GemSpecial.NONE) continue
+                        val fallback = if (special == GemSpecial.BOMB) run.indices.size / 2 else 1
+                        val target = run.indices.firstOrNull { it in preferredSpawns } ?: run.indices[fallback]
+                        spawnSpecials[target] = GemCell(run.colorIndex, special)
                     }
                 }
 
-                // Chain-trigger any existing special gems caught inside clearSet
-                val processedSpecials = HashSet<Int>()
-                var expanded = true
-                while (expanded) {
-                    expanded = false
-                    val snapshot = clearSet.toList()
-                    for (idx in snapshot) {
-                        if (idx in processedSpecials) continue
-                        val g = workingBoard[idx] ?: continue
-                        if (g.special == GemSpecial.NONE) continue
-                        processedSpecials.add(idx)
-                        val r = idx / M3_SIZE
-                        val c = idx % M3_SIZE
-                        when (g.special) {
-                            GemSpecial.STRIPE_H -> {
-                                for (k in 0 until M3_SIZE) {
-                                    if (clearSet.add(r * M3_SIZE + k)) expanded = true
-                                }
-                            }
-                            GemSpecial.STRIPE_V -> {
-                                for (k in 0 until M3_SIZE) {
-                                    if (clearSet.add(k * M3_SIZE + c)) expanded = true
-                                }
-                            }
-                            GemSpecial.BOMB -> {
-                                for (dr in -1..1) {
-                                    for (dc in -1..1) {
-                                        val nr = r + dr
-                                        val nc = c + dc
-                                        if (nr in 0 until M3_SIZE && nc in 0 until M3_SIZE) {
-                                            if (clearSet.add(nr * M3_SIZE + nc)) expanded = true
-                                        }
-                                    }
-                                }
-                            }
-                            GemSpecial.COLOR -> {
-                                for (i in workingBoard.indices) {
-                                    if (workingBoard[i]?.colorIndex == g.colorIndex && clearSet.add(i)) expanded = true
-                                }
-                            }
-                            GemSpecial.NONE -> {}
-                        }
-                    }
+                if (cur.mode.tapActivatesBonus) {
+                    expandGemChain(workingBoard, clearSet, mergedSpecials, blastRadii)
+                } else if (bothSpecial && combo == 0) {
+                    // The pair's combined area is already present. Other hits do not detonate.
+                    if (gemA.special == GemSpecial.BOMB || gemB.special == GemSpecial.BOMB)
+                        blastRadii[b] = if (gemA.special == gemB.special) 2 else 1
+                } else {
+                    expandMatchedBonuses(workingBoard, clearSet, blastRadii)
                 }
 
                 combo++
@@ -948,6 +912,7 @@ class Match3ViewModel(app: Application) : AndroidViewModel(app) {
                 }
 
                 val nextIce = _uiState.value.iceGrid.toMutableList()
+                val iceBroken = clearSet.count { nextIce[it] > 0 }
                 for (idx in clearSet) {
                     workingBoard[idx] = null
                     if (nextIce[idx] > 0) nextIce[idx] = nextIce[idx] - 1
@@ -957,9 +922,11 @@ class Match3ViewModel(app: Application) : AndroidViewModel(app) {
                 }
 
                 val gained = clearSet.size * 10 * combo + spawnSpecials.size * 25
-                if (combo == 2 || (combo == 1 && spawnSpecials.isNotEmpty())) hubVm.addStars(2)
+                if (duelRng == null) hubVm.recordMove(HubGame.MATCH_THREE, clearSet.size, combo, specials = spawnSpecials.size, ice = iceBroken, first = combo == 1)
+                if (combo == 2 || (combo == 1 && spawnSpecials.isNotEmpty())) hubVm.addStars(2, if (duelRng == null) HubGame.MATCH_THREE else null)
                 val nextScore = _uiState.value.score + gained
                 val nextBest = maxOf(_uiState.value.bestScore, nextScore)
+                val refillColors = gemVariety(cur.mode, duelRng != null, nextScore)
                 val banner = when {
                     combo >= 3 -> { if (duelRng != null) hubVm.duelManager.sendAttack(1); t("🔥 Каскад ×$combo! Ещё! +$gained", "🔥 Cascade ×$combo! Keep going! +$gained") }
                     combo == 2 -> t("✨ Комбо ×2! Ловко! +$gained", "✨ Combo ×2! Nice! +$gained")
@@ -980,6 +947,7 @@ class Match3ViewModel(app: Application) : AndroidViewModel(app) {
                         score = nextScore,
                         bestScore = nextBest,
                         poppingFx = pops,
+                        blastFx = blastRadii.map { (index, radius) -> GemBlastFx(index, radius, nowNs) },
                         lastMatchGain = gained,
                         lastMatchCombo = combo,
                         lastMatchCenterIdx = clearSet.firstOrNull() ?: 27,
@@ -987,7 +955,7 @@ class Match3ViewModel(app: Application) : AndroidViewModel(app) {
                         statusBanner = banner ?: st.statusBanner
                     )
                 }
-                delay(225L)
+                delay(GameAnimation.millis(225))
 
                 // Gravity collapse & top refills
                 val fallStartNs = System.nanoTime()
@@ -1008,7 +976,7 @@ class Match3ViewModel(app: Application) : AndroidViewModel(app) {
                     }
                     var spawnOffset = 1
                     while (writeRow >= 0) {
-                        val fresh = GemCell((duelRng ?: Random).nextInt(M3_COLORS.size), GemSpecial.NONE)
+                        val fresh = GemCell((duelRng ?: Random).nextInt(refillColors), GemSpecial.NONE)
                         nextBoard[writeRow * M3_SIZE + c] = fresh
                         falls.add(FallGemFx(c, -spawnOffset.toFloat(), writeRow, fresh, fallStartNs))
                         spawnOffset++
@@ -1023,19 +991,20 @@ class Match3ViewModel(app: Application) : AndroidViewModel(app) {
                     st.copy(
                         board = workingBoard.toList(),
                         poppingFx = emptyList(),
+                        blastFx = emptyList(),
                         fallingFx = falls
                     )
                 }
-                delay(220L)
+                delay(GameAnimation.millis(220))
                 _uiState.update { it.copy(fallingFx = emptyList()) }
             }
 
             val curSnap = _uiState.value
             val completedIce = curSnap.mode == Match3Mode.ICE_CAMPAIGN && curSnap.iceGrid.all { it == 0 }
-            val stuckNoMoves = !completedIce && findPlayableGemMove(workingBoard) == null
+            val stuckNoMoves = !completedIce && findPlayableGemMove(workingBoard, curSnap.mode) == null
             if (completedIce) {
                 hubVm.playVictoryChime()
-                hubVm.addStars(StarEconomy.MATCH_ICE)
+                if (duelRng == null) hubVm.awardOnce("campaign_match_" + cur.iceLevel, StarEconomy.campaign(StarEconomy.MATCH_ICE, cur.iceLevel), HubGame.MATCH_THREE)
             }
             val icePlan = if (completedIce && duelRng == null) {
                 attemptFailRecorded = false
@@ -1114,7 +1083,7 @@ class Match3ViewModel(app: Application) : AndroidViewModel(app) {
         return runs
     }
 
-    private fun generatePlayableBoard(rng: Random = duelRng ?: Random): List<GemCell?> {
+    private fun generatePlayableBoard(rng: Random = duelRng ?: Random, colors: Int = BASE_GEM_COUNT): List<GemCell?> {
         repeat(25) {
             val board = MutableList<GemCell?>(M3_SIZE * M3_SIZE) { null }
             for (r in 0 until M3_SIZE) {
@@ -1130,14 +1099,14 @@ class Match3ViewModel(app: Application) : AndroidViewModel(app) {
                         val c2 = board[(r - 2) * M3_SIZE + c]?.colorIndex
                         if (c1 != null && c1 == c2) forbidden.add(c1)
                     }
-                    val allowed = (0 until M3_COLORS.size).filter { it !in forbidden }
+                    val allowed = (0 until colors).filter { it !in forbidden }
                     val chosen = allowed[rng.nextInt(allowed.size)]
                     board[r * M3_SIZE + c] = GemCell(chosen, GemSpecial.NONE)
                 }
             }
             if (findValidSwap(board) != null) return board
         }
-        val fallback = MutableList<GemCell?>(M3_SIZE * M3_SIZE) { GemCell((it + it / M3_SIZE) % M3_COLORS.size) }
+        val fallback = MutableList<GemCell?>(M3_SIZE * M3_SIZE) { GemCell((it + it / M3_SIZE) % colors) }
         // Guarantee an immediate valid horizontal swap at (0,0)-(1,0) -> match on col 0/1
         fallback[0] = GemCell(0)
         fallback[1] = GemCell(0)
@@ -1179,14 +1148,14 @@ class Match3ViewModel(app: Application) : AndroidViewModel(app) {
         return runCatching {
             val parts = raw.split(",")
             if (parts.size != M3_SIZE * M3_SIZE) return false
-            val specials = GemSpecial.entries
+            val allowedColors = gemVariety(mode, false, prefs.getInt("${pfx}score", 0))
             val board = parts.map { tok ->
                 if (tok == "-") {
-                    GemCell(Random.nextInt(M3_COLORS.size))
+                    GemCell(Random.nextInt(allowedColors))
                 } else {
                     val p = tok.split(":")
-                    val ci = (p.getOrNull(0)?.toIntOrNull() ?: 0).coerceIn(0, M3_COLORS.lastIndex)
-                    val sp = p.getOrNull(1)?.toIntOrNull()?.let { specials.getOrNull(it) } ?: GemSpecial.NONE
+                    val ci = (p.getOrNull(0)?.toIntOrNull() ?: 0).coerceIn(0, allowedColors - 1)
+                    val sp = p.getOrNull(1)?.toIntOrNull()?.let(::restoredGemSpecial) ?: GemSpecial.NONE
                     GemCell(ci, sp)
                 }
             }
@@ -1202,7 +1171,7 @@ class Match3ViewModel(app: Application) : AndroidViewModel(app) {
             }
             val score = prefs.getInt("${pfx}score", 0)
             val best = prefs.getInt("${pfx}best_score", score).coerceAtLeast(score)
-            val stuck = findPlayableGemMove(board) == null
+            val stuck = findPlayableGemMove(board, mode) == null
             _uiState.value = Match3UiState(
                 mode = mode,
                 classicBestScore = prefs.getInt("best_score", 0),
@@ -1228,6 +1197,7 @@ fun Match3GameHost(
     hubVm: HubSettingsViewModel,
     maxSupportedRefreshHz: Int,
     duelSeed: Long? = null,
+    resumeMode: String? = null,
     onOpenDuel: () -> Unit = {},
     onExitToHub: () -> Unit
 ) {
@@ -1241,6 +1211,15 @@ fun Match3GameHost(
     val isDuel = duelSeed != null
     val duelState by hubVm.duelState.collectAsState()
     var inModeMenu by rememberSaveable(duelSeed) { mutableStateOf(duelSeed == null) }
+    LaunchedEffect(resumeMode, duelSeed) {
+        if (duelSeed == null && resumeMode != null) {
+            Match3Mode.entries.firstOrNull { it.name == resumeMode }?.let {
+                vm.selectMode(it)
+                inModeMenu = false
+            }
+        }
+    }
+    RecordSoloJourney(hubVm, HubGame.MATCH_THREE, state.mode.name, duelSeed == null && !inModeMenu, state.bestScore.takeIf { state.mode == Match3Mode.CLASSIC })
     var lastAttackSeq by rememberSaveable(duelSeed) { mutableStateOf(duelState.incomingAttackSeq) }
     LaunchedEffect(duelSeed) {
         if (duelSeed != null) { inModeMenu = false; vm.startDuel(duelSeed) }
@@ -1274,8 +1253,8 @@ fun Match3GameHost(
             classicMode = StudioModeCardSpec(
                 title = tr("Классика 8×8", "Classic 8×8"),
                 badge = tr("КЛАССИКА", "CLASSIC"),
-                subtitle = tr("Бесконечный сбор самоцветов, каскады и супер-фишки на рекорд.", "Endless gem matching, cascades, and super gems for high score."),
-                statusText = if (state.classicBestScore > 0) tr("Рекорд: ${state.classicBestScore} • Текущий: ${state.classicCurrentScore}", "Best: ${state.classicBestScore} • Now: ${state.classicCurrentScore}") else tr("Спокойный бесконечный режим", "Calm endless mode"),
+                subtitle = tr("Новые цвета на 1500 и 4500. Береги ходы и бонусные камни.", "New colors at 1,500 and 4,500. Save swaps and special gems."),
+                statusText = if (state.classicBestScore > 0) tr("Рекорд: ${state.classicBestScore} • Текущий: ${state.classicCurrentScore}", "Best: ${state.classicBestScore} • Now: ${state.classicCurrentScore}") else tr("Старт с 6 цветов", "Start with 6 colors"),
                 icon = ChillIconType.GEM,
                 isChallenge = false,
                 onClick = {
@@ -1286,7 +1265,7 @@ fun Match3GameHost(
             ),
             challengeMode = StudioModeCardSpec(
                 title = tr("Лёд 8×8", "Ice 8×8"),
-                badge = tr("УРОВНИ +${StarEconomy.MATCH_ICE} ⭐", "LEVELS +${StarEconomy.MATCH_ICE} ⭐"),
+                badge = tr("УРОВНИ от ${StarEconomy.MATCH_ICE} ⭐", "LEVELS ${StarEconomy.MATCH_ICE}+ ⭐"),
                 subtitle = tr("Расколи весь 1- и 2-слойный лёд под самоцветами, чтобы пройти уровень!", "Shatter all 1- and 2-layer ice tiles beneath the gems to win!"),
                 statusText = tr("Уровень ${state.menuIceLevel}", "Level ${state.menuIceLevel}"),
                 icon = ChillIconType.SNOWFLAKE,
@@ -1346,19 +1325,16 @@ fun Match3GameHost(
 
     val hasMotionFx = state.swapAnim != null || state.poppingFx.isNotEmpty() || state.fallingFx.isNotEmpty()
     LaunchedEffect(hasMotionFx, state.lastMatchStartNanos, state.hintPair, state.hintStartTimeNanos, state.selectedIndex, state.selectedAtNanos, state.boardSpawnNanos) {
-        val popTxtEnd = if (state.lastMatchStartNanos > 0L) state.lastMatchStartNanos + 560_000_000L else 0L
-        val hintEnd = maxOf(if (state.hintPair != null) state.hintStartTimeNanos + 2_200_000_000L else 0L, popTxtEnd)
-        val selEnd = if (state.selectedIndex != null) state.selectedAtNanos + 2_600_000_000L else 0L
-        val spawnEnd = state.boardSpawnNanos + 520_000_000L
+        val popTxtEnd = if (state.lastMatchStartNanos > 0L) state.lastMatchStartNanos + GameAnimation.nanos(560) else 0L
+        val hintEnd = maxOf(if (state.hintPair != null) state.hintStartTimeNanos + GameAnimation.nanos(2200) else 0L, popTxtEnd)
+        val selEnd = if (state.selectedIndex != null) state.selectedAtNanos + GameAnimation.nanos(2600) else 0L
+        val spawnEnd = state.boardSpawnNanos + GameAnimation.nanos(520)
         val maxEnd = maxOf(hintEnd, selEnd, spawnEnd)
         if (!hasMotionFx && System.nanoTime() >= maxEnd) return@LaunchedEffect
         while (true) {
             val moving = hasMotionFx || frameTimeNanos < maxOf(popTxtEnd, spawnEnd)
             if (moving) signalMotion()
-            val now = withFrameNanos { vsync ->
-                frameTimeNanos = vsync
-                vsync
-            }
+            val now = withFrameNanos { System.nanoTime().also { frameTimeNanos = it } }
             if (!hasMotionFx && now >= maxEnd) break
             if (!moving) kotlinx.coroutines.delay(25L)
         }
@@ -1505,7 +1481,7 @@ fun Match3GameHost(
 
             val swap = state.swapAnim
             val gemSize = cell * 0.80f
-            val spawning = frameTimeNanos < state.boardSpawnNanos + 220_000_000L + (M3_SIZE-1)*36_000_000L
+            val spawning = frameTimeNanos < state.boardSpawnNanos + GameAnimation.nanos(220) + (M3_SIZE-1)*GameAnimation.nanos(36)
             fun DrawScope.pieces(moving:Boolean) {
                 for (idx in 0 until M3_SIZE * M3_SIZE) {
 
@@ -1523,8 +1499,8 @@ fun Match3GameHost(
                     val isHinted = state.hintPair?.let { it.first == idx || it.second == idx } == true
                     val hintPulse = if (isHinted) {
                         val elapsed = frameTimeNanos - state.hintStartTimeNanos
-                        if (elapsed < 2_200_000_000L) {
-                            0.55f + 0.45f * sin((elapsed / 1_000_000_000.0) * 9.0).toFloat()
+                        if (elapsed < GameAnimation.nanos(2200)) {
+                            0.55f + 0.45f * sin(GameAnimation.seconds(elapsed) * 9.0).toFloat()
                         } else {
                             0.85f
                         }
@@ -1549,14 +1525,14 @@ fun Match3GameHost(
                         )
                     }
 
-                    val diagDelay = (c + r) * 18_000_000L
-                    val spawnRaw = ((frameTimeNanos - state.boardSpawnNanos - diagDelay) / 220_000_000f).coerceIn(0f, 1f)
+                    val diagDelay = (c + r) * GameAnimation.nanos(18)
+                    val spawnRaw = ((frameTimeNanos - state.boardSpawnNanos - diagDelay) / GameAnimation.nanos(220).toFloat()).coerceIn(0f, 1f)
                     val spawnScale = if (spawnRaw >= 1f) 1f else ChillMotion.easeOutBack(spawnRaw, overshoot = 1.25f)
                     if (spawnScale <= 0.03f) continue
                     val selPulse = if (isSelected) {
                         val elapsedSel = frameTimeNanos - state.selectedAtNanos
-                        if (elapsedSel < 2_600_000_000L) {
-                            1.08f + 0.05f * sin((elapsedSel / 1_000_000_000.0) * 8.0).toFloat()
+                        if (elapsedSel < GameAnimation.nanos(2600)) {
+                            1.08f + 0.05f * sin(GameAnimation.seconds(elapsedSel) * 8.0).toFloat()
                         } else {
                             1.08f
                         }
@@ -1578,7 +1554,7 @@ fun Match3GameHost(
             if (spawning || state.selectedIndex != null || state.hintPair != null) pieces(true)
 
             if (swap != null) {
-                val rawT = ((frameTimeNanos - swap.startTimeNanos) / swap.durationNanos.toFloat()).coerceIn(0f, 1f)
+                val rawT = GameAnimation.progress(frameTimeNanos, swap.startTimeNanos, swap.durationNanos)
                 val t = 1f - (1f - rawT) * (1f - rawT) * (1f - rawT)
                 val ax = left + (swap.a % M3_SIZE + 0.5f) * cell
                 val ay = top + (swap.a / M3_SIZE + 0.5f) * cell
@@ -1593,7 +1569,7 @@ fun Match3GameHost(
             }
 
             for (fx in state.poppingFx) {
-                val rawT = ((frameTimeNanos - fx.startTimeNanos) / fx.durationNanos.toFloat()).coerceIn(0f, 1f)
+                val rawT = GameAnimation.progress(frameTimeNanos, fx.startTimeNanos, fx.durationNanos)
                 val t = 1f - (1f - rawT) * (1f - rawT)
                 val r = fx.index / M3_SIZE
                 val c = fx.index % M3_SIZE
@@ -1623,8 +1599,21 @@ fun Match3GameHost(
                 }
             }
 
+            if (palette.areEffectsEnabled) for (blast in state.blastFx) {
+                val progress = (frameTimeNanos - blast.startTimeNanos) / GameAnimation.nanos(220).toFloat()
+                if (progress !in 0f..1f) continue
+                val center = Offset(
+                    left + (blast.index % M3_SIZE + 0.5f) * cell,
+                    top + (blast.index / M3_SIZE + 0.5f) * cell
+                )
+                drawCircle(Color(0xFFFFDDA3).copy(alpha = (1f - progress) * 0.65f),
+                    radius = cell * (0.27f + progress * 0.78f), center = center)
+                drawShockwaveBurst(center, cell * (blast.radius + 0.5f), Color(0xFFFFA65A),
+                    progress, isRetro = palette.isRetro, shardCount = palette.powerProfile.shards)
+            }
+
             if (palette.areEffectsEnabled && state.lastMatchGain > 0 && state.lastMatchStartNanos > 0L) {
-                val pt = ((frameTimeNanos - state.lastMatchStartNanos) / 540_000_000f).coerceIn(0f, 1f)
+                val pt = ((frameTimeNanos - state.lastMatchStartNanos) / GameAnimation.nanos(540).toFloat()).coerceIn(0f, 1f)
                 if (pt < 1f) {
                     val mc = state.lastMatchCenterIdx % M3_SIZE
                     val mr = state.lastMatchCenterIdx / M3_SIZE
@@ -1644,7 +1633,7 @@ fun Match3GameHost(
             }
 
             for (fx in state.fallingFx) {
-                val rawT = ((frameTimeNanos - fx.startTimeNanos) / fx.durationNanos.toFloat()).coerceIn(0f, 1f)
+                val rawT = GameAnimation.progress(frameTimeNanos, fx.startTimeNanos, fx.durationNanos)
                 val ease = ChillMotion.easeOutCubic(rawT)
                 val landBounce = if (rawT > 0.72f) {
                     val bt = (rawT - 0.72f) / 0.28f
@@ -1712,7 +1701,7 @@ fun Match3GameHost(
 
             val m3Boosters = listOf(
                 StudioBoosterSpec(
-                    icon = ChillIconType.HAMMER,
+                    icon = BoosterIcon.GEM_BREAK,
                     title = tr("Разбить камень", "Break gem"),
                     count = state.hammerCount,
                     price = StarEconomy.UTILITY,
@@ -1721,7 +1710,7 @@ fun Match3GameHost(
                     onClick = { vm.onBoosterClicked(Match3Booster.HAMMER, hubVm) }
                 ),
                 StudioBoosterSpec(
-                    icon = ChillIconType.BOMB,
+                    icon = BoosterIcon.GEM_BLAST,
                     title = tr("Взрыв 3×3", "Blast 3×3"),
                     count = state.bombCount,
                     price = StarEconomy.MAJOR,
@@ -1730,7 +1719,7 @@ fun Match3GameHost(
                     onClick = { vm.onBoosterClicked(Match3Booster.BOMB_3X3, hubVm) }
                 ),
                 StudioBoosterSpec(
-                    icon = ChillIconType.SHUFFLE,
+                    icon = BoosterIcon.GEM_NEW,
                     title = tr("Новое поле", "New board"),
                     count = state.shuffleCount,
                     price = StarEconomy.BASIC,
@@ -1739,12 +1728,23 @@ fun Match3GameHost(
                     onClick = { vm.onBoosterClicked(Match3Booster.SHUFFLE, hubVm) }
                 )
             )
+            val classicColors = gemVariety(state.mode, isDuel, state.score)
+            val lastSwap = !isDuel && state.mode == Match3Mode.CLASSIC && !state.isAnimating &&
+                !state.noMoves && remember(state.board) { lastGemSwap(state.board) }
+            val selectedBonus = state.mode == Match3Mode.CLASSIC && state.selectedIndex?.let {
+                state.board[it]?.special?.let { kind -> kind != GemSpecial.NONE }
+            } == true
+            val classicHint = if (selectedBonus) tr("Собери ряд или сведи бонусы", "Match its color or pair bonuses")
+            else if (lastSwap) tr("Остался один обмен", "One swap left")
+            else if (classicColors > BASE_GEM_COUNT)
+                tr("Цветов: $classicColors • Собери ряд", "Colors: $classicColors • Match 3+")
+            else tr("Смахни или коснись двух соседей", "Swipe or tap two adjacent gems")
             val m3StatusText = when (state.activeBooster) {
                 Match3Booster.HAMMER -> tr("🔨 Коснись камня — расколем!", "🔨 Tap a gem to crack it")
                 Match3Booster.BOMB_3X3 -> tr("💣 Выбери центр взрыва 3×3", "💣 Tap the center of a 3×3 blast")
-                else -> state.statusBanner ?: if (state.mode == Match3Mode.ICE_CAMPAIGN) tr("Разбей лёд под самоцветами!", "Break the ice under the gems!") else tr("Смахни или коснись двух соседей", "Swipe or tap two adjacent gems")
+                else -> state.statusBanner ?: if (state.mode == Match3Mode.ICE_CAMPAIGN) tr("Разбей лёд под самоцветами!", "Break the ice under the gems!") else classicHint
             }
-            val m3StatusAccent = state.activeBooster != null || state.statusBanner != null
+            val m3StatusAccent = lastSwap || state.activeBooster != null || state.statusBanner != null
 
             if (layoutInfo.isLandscapeSplit) {
                 // --- TABLET LANDSCAPE SPLIT MODE ---
@@ -1944,7 +1944,7 @@ fun Match3GameHost(
                     textContentColor = palette.textPrimary,
                     shape = palette.shape(28.dp),
                     title = { MascotDialogTitle(pose = MascotPose.NEXT_LEVEL, title = tr("Уровень ${state.iceLevel} позади!", "Level ${state.iceLevel} cleared!"), subtitle = tr("Слышишь? Последний хруст!", "Hear that last crack?"), mascotSize = 78.dp) },
-                    text = { Text(tr("Весь лёд расколот! Можно снимать варежки. В копилку +${StarEconomy.MATCH_ICE} ⭐.", "All the ice is gone! I can take my mittens off now. +${StarEconomy.MATCH_ICE} ⭐ in the bank."), fontSize = 16.sp) },
+                    text = { Text(tr("Весь лёд расколот! Можно снимать варежки. За первое прохождение +${StarEconomy.campaign(StarEconomy.MATCH_ICE, state.iceLevel)} ⭐.", "All the ice is gone! I can take my mittens off now. +${StarEconomy.campaign(StarEconomy.MATCH_ICE, state.iceLevel)} ⭐ on the first clear."), fontSize = 16.sp) },
                     confirmButton = {
                         TactilePrimaryButton(
                             text = if (hasPending) tr("Далее →", "Continue →") else tr("Уровень $nextNum", "Level $nextNum"),
@@ -2037,7 +2037,7 @@ private fun DrawScope.drawMatch3Gem(
 
     fun buildShape(cx: Float, cy: Float, radius: Float) {
         scratchPath.rewind()
-        when (gem.colorIndex % 6) {
+        when (gem.colorIndex) {
             0 -> {
                 scratchPath.moveTo(cx, cy - radius * 1.05f)
                 scratchPath.lineTo(cx + radius * 0.98f, cy)
@@ -2075,13 +2075,22 @@ private fun DrawScope.drawMatch3Gem(
                 }
                 scratchPath.close()
             }
+            6, 7 -> {
+                val points = gemFacets[gem.colorIndex]
+                for (i in 0 until points.lastIndex) {
+                    val x = cx + points[i].x * radius
+                    val y = cy + points[i].y * radius
+                    if (i == 0) scratchPath.moveTo(x, y) else scratchPath.lineTo(x, y)
+                }
+                scratchPath.close()
+            }
             else -> {}
         }
     }
 
     if (palette.isRetro) {
-        // 6 distinct 8-bit pixel-art gems!
-        when (gem.colorIndex % 6) {
+        // Pixel-art silhouettes also distinguish the late classic colors.
+        when (gem.colorIndex) {
             1 -> {
                 val s = size * 0.80f
                 drawStyledArcadeBlock(center.x - s / 2f, center.y - s / 2f, s, tileColor, palette, alpha)
@@ -2112,7 +2121,7 @@ private fun DrawScope.drawMatch3Gem(
         }
     } else {
         // Preserve the silhouette and use distinct faces for the material.
-        when (gem.colorIndex % 6) {
+        when (gem.colorIndex) {
             1 -> {
                 val s = size * 0.84f
                 drawStyledArcadeBlock(center.x - s / 2f, center.y - s / 2f, s, tileColor, palette, alpha)
@@ -2139,8 +2148,8 @@ private fun DrawScope.drawMatch3Gem(
                     // Join the outer and inner vertices into a cut stone. The original
                     // contour and centre are retained for every shape and power-up.
                     if ((palette.isCartoon || palette.isLowPoly) && r > 4f) {
-                        val kind = gem.colorIndex % 6
-                        val edges = when (kind) { 0 -> 4; 2 -> 6; 3 -> 8; else -> 5 }
+                        val kind = gem.colorIndex
+                        val edges = when (kind) { 0 -> 4; 2 -> 6; 3 -> 8; 6 -> 3; 7 -> 10; else -> 5 }
                         val origin = Offset(center.x, center.y - depth * .15f)
                         val vertices = gemFacets[kind]
                         fun vertex(i: Int): Offset = vertices[i] * r
@@ -2208,7 +2217,6 @@ private fun DrawScope.drawMatch3Gem(
     val badge = r * 0.69f
     val backing = if (palette.isHighContrast) Color.Black else style.side
     val ink = Color.White.copy(alpha = alpha)
-    val accent = (if (gem.special == GemSpecial.COLOR) Color(0xFFFFDD78) else Color.White).copy(alpha = alpha)
     if (palette.isRetro || palette.isLowPoly) {
         scratchPath.rewind()
         val cut = badge * if (palette.isRetro) 0.18f else 0.48f
@@ -2226,71 +2234,98 @@ private fun DrawScope.drawMatch3Gem(
         drawCircle(backing.copy(alpha = alpha), badge, center)
         drawCircle(ink.copy(alpha = alpha * 0.78f), badge, center, style = Stroke(width = rimW * 0.6f))
     }
-    val length = badge * 0.66f
-    val mark = badge * 0.25f
-    val cap = if (palette.isRetro || palette.isLowPoly) StrokeCap.Square else StrokeCap.Round
-    val stroke = (badge * 0.16f).coerceAtLeast(1.35f)
+    val length = badge * 0.77f
+    val mark = badge * 0.34f
+    val stroke = (badge * 0.14f).coerceAtLeast(1.2f)
+    val finish = (if (palette.isHighContrast) Color.White else style.rim).copy(alpha = alpha)
     when (gem.special) {
         GemSpecial.STRIPE_H, GemSpecial.STRIPE_V -> {
             val horizontal = gem.special == GemSpecial.STRIPE_H
             fun at(forward: Float, across: Float) = center +
                 if (horizontal) Offset(forward, across) else Offset(across, forward)
-            drawLine(ink, at(-length, 0f), at(length, 0f), stroke, cap)
-            for (side in -1..1 step 2) {
-                drawLine(ink, at(side * length, 0f), at(side * (length - mark), -mark), stroke, cap)
-                drawLine(ink, at(side * length, 0f), at(side * (length - mark), mark), stroke, cap)
-            }
-        }
-        GemSpecial.BOMB -> {
-            for (row in -1..1) for (col in -1..1) {
-                val dot = center + Offset(col * mark * 1.55f, row * mark * 1.55f)
-                val radius = if (row == 0 && col == 0) mark * 0.7f else mark * 0.43f
-                if (palette.isRetro) drawRect(ink, dot - Offset(radius, radius), Size(radius * 2f, radius * 2f))
-                else drawCircle(ink, radius, dot)
-            }
-        }
-        GemSpecial.COLOR -> {
             scratchPath.rewind()
-            for ((i, point) in specialStarContour.withIndex()) {
-                val pos = center + point * length
-                if (i == 0) scratchPath.moveTo(pos.x, pos.y) else scratchPath.lineTo(pos.x, pos.y)
+            val upperStart = at(-length, 0f)
+            scratchPath.moveTo(upperStart.x, upperStart.y)
+            val shoulder = length * 0.45f
+            val neck = mark * 0.45f
+            for (i in 0..1) {
+                val direction = if (i == 0) 1f else -1f
+                fun edge(forward: Float, across: Float) {
+                    val point = at(direction * forward, direction * across)
+                    scratchPath.lineTo(point.x, point.y)
+                }
+                edge(-shoulder, -mark)
+                edge(-shoulder, -neck)
+                edge(shoulder, -neck)
+                edge(shoulder, -mark)
+                edge(length, 0f)
             }
             scratchPath.close()
-            drawPath(scratchPath, accent)
-            drawPath(scratchPath, ink, style = Stroke(width = stroke * 0.60f))
+            drawPath(scratchPath, finish)
+            drawPath(scratchPath, ink, style = Stroke(width = stroke * 0.42f, join = StrokeJoin.Round))
+        }
+        GemSpecial.BOMB -> {
+            val bombCenter = center + Offset(-badge * .12f, badge * .13f)
+            val body = badge * .49f
+            val amber = Color(0xFFFFC367).copy(alpha = alpha)
+            if (palette.isRetro || palette.isLowPoly) {
+                scratchPath.rewind()
+                scratchPath.moveTo(bombCenter.x, bombCenter.y - body)
+                scratchPath.lineTo(bombCenter.x + body, bombCenter.y - body * .48f)
+                scratchPath.lineTo(bombCenter.x + body, bombCenter.y + body * .44f)
+                scratchPath.lineTo(bombCenter.x, bombCenter.y + body)
+                scratchPath.lineTo(bombCenter.x - body, bombCenter.y + body * .44f)
+                scratchPath.lineTo(bombCenter.x - body, bombCenter.y - body * .48f)
+                scratchPath.close()
+                drawPath(scratchPath, amber)
+            } else {
+                drawCircle(amber, body, bombCenter)
+            }
+            val lit = center + Offset(badge * .45f, -badge * .50f)
+            drawLine(ink, bombCenter + Offset(body * .42f, -body * .64f), lit, stroke, StrokeCap.Round)
+            drawCircle(ink, badge * .13f, lit)
+            drawCircle(ink, body * .20f, bombCenter + Offset(-body * .24f, -body * .20f))
         }
         GemSpecial.NONE -> Unit
     }
 }
 
-private val specialStarContour = Array(10) { i ->
-    val angle = (i / 5.0 - 0.5) * PI
-    val radius = if (i % 2 == 0) 1f else 0.48f
-    Offset(cos(angle).toFloat() * radius, sin(angle).toFloat() * radius)
-}
-
 // The normalized contours are independent of the board, palette and animation.
-private val gemFacets = Array(6) { kind ->
-    val edges = when (kind) { 0 -> 4; 2 -> 6; 3 -> 8; else -> 5 }
+private val gemFacets = Array(M3_COLORS.size) { kind ->
+    val edges = when (kind) { 0 -> 4; 2 -> 6; 3 -> 8; 6 -> 3; 7 -> 10; else -> 5 }
     Array(edges + 1) { i ->
         val angle = (i * 2.0 / edges - .5) * PI
         val extent = when (kind) {
             3 -> if (i % 2 == 0) 1.04f else .62f
             4 -> 1.02f
+            6 -> 1.08f
+            7 -> if (i % 2 == 0) 1.05f else .63f
             else -> 1f
         }
         val dx = if (kind == 0) .98f else extent
         val dy = if (kind == 0) 1.05f else extent
-        Offset(dx * cos(angle).toFloat(), dy * sin(angle).toFloat() + if (kind == 4) .06f else 0f)
+        Offset(dx * cos(angle).toFloat(), dy * sin(angle).toFloat() + when (kind) { 4 -> .06f; 6 -> .12f; else -> 0f })
     }
 }
 
-    internal fun findPlayableGemMove(board: List<GemCell?>): Pair<Int, Int>? {
+// Duels use the ice rules. In Classic a tap only selects or deselects.
+internal val Match3Mode.tapActivatesBonus: Boolean get() = this == Match3Mode.ICE_CAMPAIGN
+
+internal fun findPlayableGemMove(board: List<GemCell?>, mode: Match3Mode = Match3Mode.CLASSIC): Pair<Int, Int>? {
+    if (!mode.tapActivatesBonus) return findValidSwap(board)
     val special = board.indexOfFirst { it != null && it.special != GemSpecial.NONE }
     return if (special >= 0) special to special else findValidSwap(board)
 }
 
-internal fun findValidSwap(board: List<GemCell?>): Pair<Int, Int>? {
+internal fun findValidSwap(board: List<GemCell?>): Pair<Int, Int>? = nthGemSwap(board, 1)
+
+internal fun lastGemSwap(board: List<GemCell?>): Boolean {
+    if (board.size != M3_SIZE * M3_SIZE || board.any { it == null }) return false
+    return nthGemSwap(board, 2) == null && findValidSwap(board) != null
+}
+
+private fun nthGemSwap(board: List<GemCell?>, ordinal: Int): Pair<Int, Int>? {
+        var left = ordinal
         val copy = board.toMutableList()
         fun tryPair(a: Int, b: Int): Boolean {
             val ga = copy[a] ?: return false
@@ -2307,8 +2342,8 @@ internal fun findValidSwap(board: List<GemCell?>): Pair<Int, Int>? {
         for (r in 0 until M3_SIZE) {
             for (c in 0 until M3_SIZE) {
                 val idx = r * M3_SIZE + c
-                if (c + 1 < M3_SIZE && tryPair(idx, idx + 1)) return idx to (idx + 1)
-                if (r + 1 < M3_SIZE && tryPair(idx, idx + M3_SIZE)) return idx to (idx + M3_SIZE)
+                if (c + 1 < M3_SIZE && tryPair(idx, idx + 1) && --left == 0) return idx to (idx + 1)
+                if (r + 1 < M3_SIZE && tryPair(idx, idx + M3_SIZE) && --left == 0) return idx to (idx + M3_SIZE)
             }
         }
         return null
@@ -2335,3 +2370,70 @@ internal fun findValidSwap(board: List<GemCell?>): Pair<Int, Int>? {
         return vCount >= 3
     }
 
+
+internal fun restoredGemSpecial(ordinal: Int): GemSpecial =
+    if (ordinal == 4) GemSpecial.BOMB else GemSpecial.entries.getOrNull(ordinal) ?: GemSpecial.NONE
+
+internal fun specialForGemLine(length: Int, horizontal: Boolean): GemSpecial = when {
+    length >= 5 -> GemSpecial.BOMB
+    length == 4 -> if (horizontal) GemSpecial.STRIPE_H else GemSpecial.STRIPE_V
+    else -> GemSpecial.NONE
+}
+
+internal fun gemSpecialArea(index: Int, special: GemSpecial): Set<Int> = when (special) {
+    GemSpecial.STRIPE_H -> gemRow(index)
+    GemSpecial.STRIPE_V -> gemColumn(index)
+    GemSpecial.BOMB -> gemSquare(index, 1)
+    GemSpecial.NONE -> emptySet()
+}
+
+internal fun combinedGemArea(index: Int, a: GemSpecial, b: GemSpecial): Set<Int> = when {
+    a == GemSpecial.BOMB && b == GemSpecial.BOMB -> gemSquare(index, 2)
+    a == GemSpecial.BOMB || b == GemSpecial.BOMB -> gemSquare(index, 1) + gemRow(index) + gemColumn(index)
+    else -> gemRow(index) + gemColumn(index)
+}
+
+private fun gemRow(index: Int): Set<Int> =
+    (0 until M3_SIZE).mapTo(linkedSetOf()) { index / M3_SIZE * M3_SIZE + it }
+
+private fun gemColumn(index: Int): Set<Int> =
+    (0 until M3_SIZE).mapTo(linkedSetOf()) { it * M3_SIZE + index % M3_SIZE }
+
+private fun gemSquare(index: Int, radius: Int): Set<Int> = buildSet {
+    val row = index / M3_SIZE
+    val col = index % M3_SIZE
+    for (r in maxOf(0, row - radius)..minOf(M3_SIZE - 1, row + radius)) {
+        for (c in maxOf(0, col - radius)..minOf(M3_SIZE - 1, col + radius)) add(r * M3_SIZE + c)
+    }
+}
+
+// Only the color matches from this cascade can fire. Splash damage clears gems silently.
+internal fun expandMatchedBonuses(
+    board: List<GemCell?>, cleared: MutableSet<Int>, blastRadii: MutableMap<Int, Int>
+) {
+    val matched = cleared.filter { board[it]?.special?.let { kind -> kind != GemSpecial.NONE } == true }
+    for (index in matched) {
+        val special = board[index]?.special ?: continue
+        if (special == GemSpecial.BOMB) blastRadii[index] = 1
+        cleared.addAll(gemSpecialArea(index, special))
+    }
+}
+
+internal fun expandGemChain(
+    board: List<GemCell?>,
+    cleared: MutableSet<Int>,
+    consumed: Set<Int>,
+    blastRadii: MutableMap<Int, Int>
+) {
+    val pending = ArrayDeque(cleared)
+    while (pending.isNotEmpty()) {
+        val index = pending.removeFirst()
+        if (index in consumed) continue
+        val special = board[index]?.special ?: continue
+        if (special == GemSpecial.NONE) continue
+        if (special == GemSpecial.BOMB) blastRadii[index] = 1
+        for (cell in gemSpecialArea(index, special)) {
+            if (cleared.add(cell)) pending.addLast(cell)
+        }
+    }
+}

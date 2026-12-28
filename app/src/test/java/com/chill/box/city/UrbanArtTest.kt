@@ -24,7 +24,7 @@ class UrbanArtTest {
         }
     }
     @Test fun buildingsAndRoadsFitAtEveryLevel(){
-        for(fine in listOf(true,false))for(lv in 1..3)for(id in (1..54)+63){
+        for(fine in listOf(true,false))for(lv in 1..3)for(id in (1..LAST_TOWN_PLAN)+63+collectibleIds){
             for(mask in 0..(if(id<=3)15 else 0)){
                 val bounds=Bounds()
                 UrbanArt(bounds,night=!fine,contrast=true,fine=fine).render(id,lv,mask)

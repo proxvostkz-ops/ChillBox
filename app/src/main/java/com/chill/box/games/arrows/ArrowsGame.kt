@@ -1,5 +1,7 @@
 package com.chill.box.games.arrows
 
+import com.chill.box.core.GameAnimation
+
 import com.chill.box.core.StarEconomy
 
 import android.app.Application
@@ -57,6 +59,7 @@ import com.chill.box.core.FoxMoves
 import com.chill.box.core.GameFoxy
 import com.chill.box.core.HubGame
 import com.chill.box.core.HubSettingsViewModel
+import com.chill.box.core.RecordSoloJourney
 import com.chill.box.core.LocalAppPalette
 import com.chill.box.core.SharedAboutDialog
 import com.chill.box.core.StudioStatusBannerSlot
@@ -71,6 +74,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.CornerRadius
 import android.graphics.Paint
+import com.chill.box.core.BoosterIcon
 import com.chill.box.core.StudioBoosterSpec
 import com.chill.box.core.StudioBoosterDock
 import com.chill.box.core.ChillIconType
@@ -142,14 +146,14 @@ data class ArrowTile(
 data class FlyingArrowFx(
     val tile: ArrowTile,
     val startTimeNanos: Long,
-    val durationNanos: Long = 260_000_000L
+    val durationNanos: Long = GameAnimation.nanos(260)
 )
 
 data class BlockedBumpFx(
     val tileId: Long,
     val dir: ArrowDir,
     val startTimeNanos: Long,
-    val durationNanos: Long = 220_000_000L
+    val durationNanos: Long = GameAnimation.nanos(220)
 )
 
 private const val ARROWS_ERROR_LIMIT = 3
@@ -266,7 +270,8 @@ class ArrowsViewModel(app: Application) : AndroidViewModel(app) {
         val lvl = levelNumber.coerceIn(1, store.totalLevels())
         val gridSize = CampaignDifficulty.arrowGrid(lvl)
         val tiles = generateSolvableBoard(gridSize, frozenMode = modeOverride == ArrowsMode.FROZEN,
-            level = lvl, maxTiles = CampaignDifficulty.arrowCount(lvl, gridSize))
+            level = lvl, rng = Random(51041 + lvl * 31 + modeOverride.ordinal),
+            maxTiles = CampaignDifficulty.arrowCount(lvl, gridSize))
         _uiState.value = ArrowsUiState(
             mode = modeOverride,
             classicLevel = if (modeOverride == ArrowsMode.CLASSIC) lvl else prefs.getInt("level_number", 1).coerceAtLeast(1),
@@ -422,7 +427,7 @@ class ArrowsViewModel(app: Application) : AndroidViewModel(app) {
                     return
                 }
                 val useFree = cur.volleyCount > 0
-                if (!useFree && !hubVm.trySpendStars(StarEconomy.TACTICAL)) {
+                if (!useFree && !hubVm.trySpendStars(StarEconomy.TACTICAL, if (!isDuelSession) HubGame.ARROWS else null)) {
                     hubVm.playBlockedBump()
                     showTempBanner(t("Подкопим? Нужно ${StarEconomy.TACTICAL} ⭐", "Let’s save up! Need ${StarEconomy.TACTICAL} ⭐"))
                     return
@@ -441,7 +446,7 @@ class ArrowsViewModel(app: Application) : AndroidViewModel(app) {
                         if (stNow.isLevelCompleted) return@launch
                         val target = stNow.tiles.firstOrNull { isPathClear(it, stNow.tiles, stNow.gridSize) } ?: return@launch
                         onCellTapped(target.col, target.row, hubVm)
-                        delay(110L)
+                        delay(GameAnimation.millis(110))
                     }
                 }
                 saveSession()
@@ -449,7 +454,7 @@ class ArrowsViewModel(app: Application) : AndroidViewModel(app) {
             ArrowsBooster.REORIENT -> {
                 if (cur.tiles.isEmpty()) return
                 val useFree = cur.reorientCount > 0
-                if (!useFree && !hubVm.trySpendStars(StarEconomy.UTILITY)) {
+                if (!useFree && !hubVm.trySpendStars(StarEconomy.UTILITY, if (!isDuelSession) HubGame.ARROWS else null)) {
                     hubVm.playBlockedBump()
                     showTempBanner(t("Подкопим? Нужно ${StarEconomy.UTILITY} ⭐", "Let’s save up! Need ${StarEconomy.UTILITY} ⭐"))
                     return
@@ -519,7 +524,7 @@ class ArrowsViewModel(app: Application) : AndroidViewModel(app) {
         // Targeted Hammer booster: blasts ANY arrow even if blocked!
         if (cur.activeBooster == ArrowsBooster.REMOVE_ANY) {
             val useFree = cur.removeCount > 0
-            if (!useFree && !hubVm.trySpendStars(StarEconomy.UTILITY)) {
+            if (!useFree && !hubVm.trySpendStars(StarEconomy.UTILITY, if (!isDuelSession) HubGame.ARROWS else null)) {
                 hubVm.playBlockedBump()
                 _uiState.update { it.copy(activeBooster = null) }
                 showTempBanner(t("Подкопим? Нужно ${StarEconomy.UTILITY} ⭐", "Let’s save up! Need ${StarEconomy.UTILITY} ⭐"))
@@ -532,7 +537,7 @@ class ArrowsViewModel(app: Application) : AndroidViewModel(app) {
             val deadlocked = !completed && remaining.none { isPathClear(it, remaining, cur.gridSize) }
             if (completed) {
                 hubVm.playVictoryChime()
-                hubVm.addStars(if (cur.mode == ArrowsMode.FROZEN) StarEconomy.ARROWS_FROZEN else StarEconomy.ARROWS_CLASSIC)
+                if (!isDuelSession) hubVm.awardOnce("campaign_arrows_" + cur.mode.name + "_" + cur.levelNumber, StarEconomy.campaign(if (cur.mode == ArrowsMode.FROZEN) StarEconomy.ARROWS_FROZEN else StarEconomy.ARROWS_CLASSIC, cur.levelNumber), HubGame.ARROWS)
             } else {
                 hubVm.playClearPop()
             }
@@ -563,7 +568,7 @@ class ArrowsViewModel(app: Application) : AndroidViewModel(app) {
             }
             clearBannerLater(t("🔨 Готово! Стрелка убрана", "🔨 Arrow gone!"))
             viewModelScope.launch {
-                delay(280L)
+                delay(GameAnimation.millis(280))
                 _uiState.update { st -> st.copy(flyingArrows = st.flyingArrows.filterNot { it.tile.id == tile.id }) }
             }
             saveSession()
@@ -571,6 +576,9 @@ class ArrowsViewModel(app: Application) : AndroidViewModel(app) {
         }
 
         if (isPathClear(tile, cur.tiles, cur.gridSize)) {
+            if (!isDuelSession) {
+                hubVm.recordMove(HubGame.ARROWS, 1, cur.moves + 1, clean = cur.tiles.size == 1 && cur.errors == 0)
+            }
             history.addLast(cur.tiles)
             if (history.size > 60) history.removeFirst()
 
@@ -590,7 +598,7 @@ class ArrowsViewModel(app: Application) : AndroidViewModel(app) {
             val fx = FlyingArrowFx(tile = tile, startTimeNanos = System.nanoTime())
 
             when {
-                completed -> { hubVm.playVictoryChime(); hubVm.addStars(if (cur.mode == ArrowsMode.FROZEN) StarEconomy.ARROWS_FROZEN else StarEconomy.ARROWS_CLASSIC) }
+                completed -> { hubVm.playVictoryChime(); if (!isDuelSession) hubVm.awardOnce("campaign_arrows_" + cur.mode.name + "_" + cur.levelNumber, StarEconomy.campaign(if (cur.mode == ArrowsMode.FROZEN) StarEconomy.ARROWS_FROZEN else StarEconomy.ARROWS_CLASSIC, cur.levelNumber), HubGame.ARROWS) }
                 deadlocked -> hubVm.playDeadlock()
                 else -> hubVm.playTileTick((cur.moves % 10))
             }
@@ -621,7 +629,7 @@ class ArrowsViewModel(app: Application) : AndroidViewModel(app) {
             }
 
             viewModelScope.launch {
-                delay(280L)
+                delay(GameAnimation.millis(280))
                 _uiState.update { st -> st.copy(flyingArrows = st.flyingArrows.filterNot { it.tile.id == tile.id }) }
             }
             saveSession()
@@ -636,12 +644,12 @@ class ArrowsViewModel(app: Application) : AndroidViewModel(app) {
                 return
             }
             val bump = BlockedBumpFx(tile.id, tile.dir, System.nanoTime())
-            val msg = if (tile.freezeCount > 0) t("❄️ Чтобы снять лёд, убери ещё ${tile.freezeCount}", "❄️ Clear ${tile.freezeCount} more to thaw it") else null
-            _uiState.update { it.copy(errors = errors, blockedBump = bump, statusBanner = msg ?: it.statusBanner) }
-            if (msg != null) clearBannerLater(msg)
+            val msg = if (tile.freezeCount > 0) t("❄️ Чтобы снять лёд, убери ещё ${tile.freezeCount}", "❄️ Clear ${tile.freezeCount} more to thaw it") else t("Путь перекрыт другой стрелкой", "Another arrow blocks the path")
+            _uiState.update { it.copy(errors = errors, blockedBump = bump, statusBanner = msg) }
+            clearBannerLater(msg)
             if (!isDuelSession) saveSession()
             viewModelScope.launch {
-                delay(240L)
+                delay(GameAnimation.millis(240))
                 _uiState.update { st ->
                     if (st.blockedBump?.startTimeNanos == bump.startTimeNanos) st.copy(blockedBump = null) else st
                 }
@@ -755,6 +763,7 @@ fun ArrowsGameHost(
     hubVm: HubSettingsViewModel,
     maxSupportedRefreshHz: Int,
     duelSeed: Long? = null,
+    resumeMode: String? = null,
     onOpenDuel: () -> Unit = {},
     onExitToHub: () -> Unit
 ) {
@@ -768,6 +777,15 @@ fun ArrowsGameHost(
     val isDuel = duelSeed != null
     val duelState by hubVm.duelState.collectAsState()
     var inModeMenu by rememberSaveable(duelSeed) { mutableStateOf(duelSeed == null) }
+    LaunchedEffect(resumeMode, duelSeed) {
+        if (duelSeed == null && resumeMode != null) {
+            ArrowsMode.entries.firstOrNull { it.name == resumeMode }?.let {
+                vm.selectMode(it)
+                inModeMenu = false
+            }
+        }
+    }
+    RecordSoloJourney(hubVm, HubGame.ARROWS, state.mode.name, duelSeed == null && !inModeMenu, null)
     LaunchedEffect(duelSeed) {
         if (duelSeed != null) { inModeMenu = false; vm.startDuel(duelSeed) }
     }
@@ -794,7 +812,7 @@ fun ArrowsGameHost(
             classicMode = StudioModeCardSpec(
                 title = tr("Классика", "Classic"),
                 badge = tr("КЛАССИКА", "CLASSIC"),
-                subtitle = tr("Убирай стрелки со свободным путём к краю поля.", "Tap arrows with an open path to clear the board."),
+                subtitle = tr("Выпускай стрелки. Три ошибки — повтор того же поля.", "Free the arrows. Three mistakes restart the same board."),
                 statusText = tr("Уровень ${state.classicLevel}", "Level ${state.classicLevel}"),
                 icon = ChillIconType.ARROW_TILE,
                 isChallenge = false,
@@ -806,7 +824,7 @@ fun ArrowsGameHost(
             ),
             challengeMode = StudioModeCardSpec(
                 title = tr("Заморозка", "Frost Mode"),
-                badge = tr("ВЫЗОВ +${StarEconomy.ARROWS_FROZEN} ⭐", "CHALLENGE +${StarEconomy.ARROWS_FROZEN} ⭐"),
+                badge = tr("ВЫЗОВ от ${StarEconomy.ARROWS_FROZEN} ⭐", "CHALLENGE ${StarEconomy.ARROWS_FROZEN}+ ⭐"),
                 subtitle = tr("Ледяные стрелки размораживаются только после снятия указанного числа других!", "Icy arrows thaw only after you clear the shown count of other arrows!"),
                 statusText = tr("Уровень ${state.frozenLevel}", "Level ${state.frozenLevel}"),
                 icon = ChillIconType.SNOWFLAKE,
@@ -863,20 +881,17 @@ fun ArrowsGameHost(
     val hasActiveFx = state.flyingArrows.isNotEmpty() || state.blockedBump != null
     LaunchedEffect(hasActiveFx, state.hintedTileId, state.hintStartTimeNanos, state.levelStartNanos) {
         val hintAnimEndNanos = if (state.hintedTileId != null) {
-            state.hintStartTimeNanos + 2_200_000_000L
+            state.hintStartTimeNanos + GameAnimation.nanos(2200)
         } else {
             0L
         }
-        val spawnEndNanos = state.levelStartNanos + 230_000_000L + (state.gridSize-1)*52_000_000L
+        val spawnEndNanos = state.levelStartNanos + GameAnimation.nanos(230) + (state.gridSize-1)*GameAnimation.nanos(52)
         val targetEnd = maxOf(hintAnimEndNanos, spawnEndNanos)
         if (!hasActiveFx && System.nanoTime() >= targetEnd) return@LaunchedEffect
         while (true) {
             val moving = hasActiveFx || frameTimeNanos < spawnEndNanos
             if (moving) signalMotion()
-            val now = withFrameNanos { vsync ->
-                frameTimeNanos = vsync
-                vsync
-            }
+            val now = withFrameNanos { System.nanoTime().also { frameTimeNanos = it } }
             if (!hasActiveFx && now >= targetEnd) break
             if (!moving) kotlinx.coroutines.delay(25L)
         }
@@ -930,7 +945,7 @@ fun ArrowsGameHost(
                 }
             }
 
-            val spawning = frameTimeNanos < state.levelStartNanos + 230_000_000L + (state.gridSize-1)*52_000_000L
+            val spawning = frameTimeNanos < state.levelStartNanos + GameAnimation.nanos(230) + (state.gridSize-1)*GameAnimation.nanos(52)
             fun DrawScope.pieces(moving:Boolean) {
                 for (tile in state.tiles) {
 
@@ -938,7 +953,7 @@ fun ArrowsGameHost(
                     var bumpOffset = Offset.Zero
                     val bump = state.blockedBump
                     if (bump != null && bump.tileId == tile.id) {
-                        val t = ((frameTimeNanos - bump.startTimeNanos) / bump.durationNanos.toFloat()).coerceIn(0f, 1f)
+                        val t = GameAnimation.progress(frameTimeNanos, bump.startTimeNanos, bump.durationNanos)
                         val kick = ChillMotion.dampedBounce(t, frequency = 2.6, decay = 3.8) * cell * 0.25f
                         bumpOffset = Offset(bump.dir.dx * kick, bump.dir.dy * kick)
                     }
@@ -946,8 +961,8 @@ fun ArrowsGameHost(
                     val isHinted = state.hintedTileId == tile.id
                     val hintPulse = if (isHinted) {
                         val elapsed = frameTimeNanos - state.hintStartTimeNanos
-                        if (elapsed < 2_200_000_000L) {
-                            0.55f + 0.45f * sin((elapsed / 1_000_000_000.0) * 8.0).toFloat()
+                        if (elapsed < GameAnimation.nanos(2200)) {
+                            0.55f + 0.45f * sin(GameAnimation.seconds(elapsed) * 8.0).toFloat()
                         } else {
                             0.85f
                         }
@@ -955,8 +970,8 @@ fun ArrowsGameHost(
                         0f
                     }
 
-                    val diagDelayNs = (tile.col + tile.row) * 26_000_000L
-                    val spawnRaw = ((frameTimeNanos - state.levelStartNanos - diagDelayNs) / 230_000_000f).coerceIn(0f, 1f)
+                    val diagDelayNs = (tile.col + tile.row) * GameAnimation.nanos(26)
+                    val spawnRaw = ((frameTimeNanos - state.levelStartNanos - diagDelayNs) / GameAnimation.nanos(230).toFloat()).coerceIn(0f, 1f)
                     val spawnScale = if (spawnRaw >= 1f) 1f else ChillMotion.easeOutBack(spawnRaw, overshoot = 1.3f)
                     if (spawnScale <= 0.03f) continue
                     val baseS = cell - gap
@@ -981,7 +996,7 @@ fun ArrowsGameHost(
 
             val travelDist = side * 0.95f
             for (fx in state.flyingArrows) {
-                val rawT = ((frameTimeNanos - fx.startTimeNanos) / fx.durationNanos.toFloat()).coerceIn(0f, 1f)
+                val rawT = GameAnimation.progress(frameTimeNanos, fx.startTimeNanos, fx.durationNanos)
                 val dist = if (rawT < 0.16f) {
                     -sin((rawT / 0.16f) * PI).toFloat() * cell * 0.14f
                 } else {
@@ -1024,7 +1039,7 @@ fun ArrowsGameHost(
 
             val arBoosters = listOf(
                 StudioBoosterSpec(
-                    icon = ChillIconType.HAMMER,
+                    icon = BoosterIcon.ARROW_REMOVE,
                     title = tr("Убрать стрелку", "Remove arrow"),
                     count = state.removeCount,
                     price = StarEconomy.UTILITY,
@@ -1033,7 +1048,7 @@ fun ArrowsGameHost(
                     onClick = { vm.onBoosterClicked(ArrowsBooster.REMOVE_ANY, hubVm) }
                 ),
                 StudioBoosterSpec(
-                    icon = ChillIconType.BOLT,
+                    icon = BoosterIcon.ARROW_VOLLEY,
                     title = tr("Пуск до 3", "Fire up to 3"),
                     count = state.volleyCount,
                     price = StarEconomy.TACTICAL,
@@ -1041,7 +1056,7 @@ fun ArrowsGameHost(
                     onClick = { vm.onBoosterClicked(ArrowsBooster.VOLLEY_3, hubVm) }
                 ),
                 StudioBoosterSpec(
-                    icon = ChillIconType.SHUFFLE,
+                    icon = BoosterIcon.ARROW_REDIRECT,
                     title = tr("Сменить курс", "Redirect arrows"),
                     count = state.reorientCount,
                     price = StarEconomy.UTILITY,
@@ -1049,15 +1064,16 @@ fun ArrowsGameHost(
                     onClick = { vm.onBoosterClicked(ArrowsBooster.REORIENT, hubVm) }
                 )
             )
+            val lastTry = !isDuel && state.mode == ArrowsMode.CLASSIC && state.errors == ARROWS_ERROR_LIMIT - 1
             val arInstruction = when (state.activeBooster) {
                 ArrowsBooster.REMOVE_ANY -> tr("🔨 Коснись стрелки — уберу её", "🔨 Tap an arrow and I’ll clear it")
-                else -> state.statusBanner ?: if (state.mode == ArrowsMode.FROZEN) tr("Выпускай стрелки, чтобы снять лёд", "Free arrows to melt the ice") else tr("Выпусти стрелки (${state.gridSize}×${state.gridSize})", "Let the arrows fly (${state.gridSize}×${state.gridSize})")
+                else -> state.statusBanner ?: if (state.mode == ArrowsMode.FROZEN) tr("Выпускай стрелки, чтобы снять лёд", "Free arrows to melt the ice") else if (lastTry) tr("Проверь путь", "Check the path") else tr("Выпусти стрелки (${state.gridSize}×${state.gridSize})", "Let the arrows fly (${state.gridSize}×${state.gridSize})")
             }
             val arStatusText = if (isDuel || state.activeBooster != null) arInstruction else {
                 val errors = "${state.errors}/$ARROWS_ERROR_LIMIT"
                 tr("Ошибки $errors  ·  $arInstruction", "Mistakes $errors  ·  $arInstruction")
             }
-            val arStatusAccent = state.activeBooster != null || state.statusBanner != null
+            val arStatusAccent = lastTry || state.activeBooster != null || state.statusBanner != null
 
             if (layoutInfo.isLandscapeSplit) {
                 // --- TABLET LANDSCAPE SPLIT MODE ---
@@ -1335,7 +1351,7 @@ fun ArrowsGameHost(
     }
 }
 
-private fun DrawScope.drawArrowBlock(
+internal fun DrawScope.drawArrowBlock(
     x: Float,
     y: Float,
     size: Float,

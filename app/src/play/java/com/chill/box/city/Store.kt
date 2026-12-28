@@ -48,7 +48,6 @@ class Store(context: Context) : TownStore, PurchasesUpdatedListener, BillingClie
 
     private var monthlyOffer: SubOfferRef? = null
     private var yearlyOffer: SubOfferRef? = null
-    private var legacyDetails: ProductDetails? = null
     private var closed = false
     private var connecting = false
     private var revision = 0
@@ -72,13 +71,16 @@ class Store(context: Context) : TownStore, PurchasesUpdatedListener, BillingClie
         valid(Purchase(json, sig))
     }.getOrDefault(false)
 
-    private fun isLocalTrialActive(): Boolean = key == null && trialPrefs.getBoolean("trial_active", false)
+    private fun missingKeyStatus(): PayStatus = when {
+        trialPrefs.getBoolean("trial_active", false) -> PayStatus.ACTIVE
+        else -> PayStatus.TEST
+    }
 
     override var access by mutableStateOf(
         Access(
             when {
-                cached() || isLocalTrialActive() -> PayStatus.ACTIVE
-                key == null -> PayStatus.TEST
+                key == null -> missingKeyStatus()
+                cached() -> PayStatus.ACTIVE
                 else -> PayStatus.CONNECTING
             }
         )
@@ -94,14 +96,14 @@ class Store(context: Context) : TownStore, PurchasesUpdatedListener, BillingClie
         if (!closed && !access.unlocked) {
             val mp = currentMonthlyPrice()
             val yp = currentYearlyPrice()
-            access = Access(status = status, monthlyPrice = mp, yearlyPrice = yp, price = mp ?: yp ?: legacyDetails?.oneTimePurchaseOfferDetails?.formattedPrice)
+            access = Access(status = status, monthlyPrice = mp, yearlyPrice = yp, price = mp ?: yp)
         }
     }
 
     override fun restore() {
         if (closed || connecting) return
         if (key == null) {
-            access = Access(if (isLocalTrialActive()) PayStatus.ACTIVE else PayStatus.TEST)
+            access = Access(missingKeyStatus())
             return
         }
         if (client.isReady) return refresh()
@@ -180,29 +182,14 @@ class Store(context: Context) : TownStore, PurchasesUpdatedListener, BillingClie
             if (foundMonthly != null || foundYearly != null) {
                 report(PayStatus.READY)
             } else {
-                // Fallback to legacy INAPP SKU if SUBS haven't been created in Play Console yet
-                val legacyItem = QueryProductDetailsParams.Product.newBuilder()
-                    .setProductType(INAPP)
-                    .setProductId(LEGACY_INAPP_SKU)
-                    .build()
-                client.queryProductDetailsAsync(QueryProductDetailsParams.newBuilder().setProductList(listOf(legacyItem)).build()) { lRes, lData ->
-                    if (closed || request != revision) return@queryProductDetailsAsync
-                    legacyDetails = lData.productDetailsList.firstOrNull { it.productId == LEGACY_INAPP_SKU }
-                    report(
-                        if (lRes.responseCode == Code.OK && legacyDetails?.oneTimePurchaseOfferDetails != null) {
-                            PayStatus.READY
-                        } else {
-                            PayStatus.OFFLINE
-                        }
-                    )
-                }
+                report(PayStatus.OFFLINE)
             }
         }
     }
 
     override fun buy(activity: Activity, plan: SubscriptionPlan) {
         if (closed || access.unlocked) return
-        if (key == null && access.status in listOf(PayStatus.TEST, PayStatus.MISSING)) {
+        if (key == null && access.status == PayStatus.TEST) {
             trialPrefs.edit().putBoolean("trial_active", true).apply()
             access = Access(PayStatus.ACTIVE)
             return
@@ -212,21 +199,11 @@ class Store(context: Context) : TownStore, PurchasesUpdatedListener, BillingClie
         val subOffer = when (plan) {
             SubscriptionPlan.YEARLY -> yearlyOffer
             SubscriptionPlan.MONTHLY -> monthlyOffer
-        }
+        } ?: return restore()
 
-        val paramsBuilder = if (subOffer != null) {
-            BillingFlowParams.ProductDetailsParams.newBuilder()
-                .setProductDetails(subOffer.product)
-                .setOfferToken(subOffer.offerToken)
-        } else {
-            if (monthlyOffer != null || yearlyOffer != null || plan != SubscriptionPlan.MONTHLY) return
-            val legacy = legacyDetails ?: return restore()
-            BillingFlowParams.ProductDetailsParams.newBuilder()
-                .setProductDetails(legacy)
-                .also { b ->
-                    legacy.oneTimePurchaseOfferDetails?.offerToken?.takeIf { it.isNotBlank() }?.let { b.setOfferToken(it) }
-                }
-        }
+        val paramsBuilder = BillingFlowParams.ProductDetailsParams.newBuilder()
+            .setProductDetails(subOffer.product)
+            .setOfferToken(subOffer.offerToken)
 
         report(PayStatus.CHECKING)
         val flow = BillingFlowParams.newBuilder().setProductDetailsParamsList(listOf(paramsBuilder.build())).build()

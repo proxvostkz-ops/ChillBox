@@ -29,7 +29,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 
 const val SKIP_OFFER_ATTEMPT_THRESHOLD = 15
-const val SKIP_OFFER_COST_STARS = 180
+const val SKIP_OFFER_COST_STARS = 120
 
 enum class CampaignTrack(
     val prefPrefix: String,

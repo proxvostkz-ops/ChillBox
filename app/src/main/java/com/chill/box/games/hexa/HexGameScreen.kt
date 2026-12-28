@@ -1,5 +1,7 @@
 package com.chill.box.games.hexa
 
+import com.chill.box.core.GameAnimation
+
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateDecay
@@ -80,6 +82,7 @@ import com.chill.box.core.openStarPanelOnClick
 import com.chill.box.core.SharedAboutDialog
 import com.chill.box.core.SharedHudPill
 import com.chill.box.core.StudioStatusText
+import com.chill.box.core.BoosterIcon
 import com.chill.box.core.StudioBoosterSpec
 import com.chill.box.core.StudioBoosterDock
 import com.chill.box.core.SharedSettingsDialog
@@ -151,7 +154,7 @@ fun HexGameScreen(
             animate(
                 initialValue = rotationState.floatValue,
                 targetValue = target,
-                animationSpec = tween(durationMs, easing = FastOutSlowInEasing)
+                animationSpec = tween(GameAnimation.millis(durationMs.toLong()).toInt(), easing = FastOutSlowInEasing)
             ) { value, _ ->
                 rotationState.floatValue = value
             }
@@ -231,6 +234,11 @@ fun HexGameScreen(
             "♾ ${state.infinityScore}"
         }
 
+        val lastSlot = !isDuel && state.mode == HexGameMode.CLASSIC && !state.isAnimating &&
+            !state.isLevelCompleted && !state.isGameOver && state.activeBooster == null &&
+            state.board.values.count { !it.isLocked && it.stack.isEmpty() } == 1
+        val hexBanner = state.rewardBannerText ?: if (lastSlot)
+            tr("Последняя клетка", "Last open cell") else null
         val subtitleText = if (state.mode == HexGameMode.CLASSIC) {
             tr("Поле ${state.levelNumber}: ${state.levelName} • Серия: ${state.classicTotalScore}", "Board ${state.levelNumber}: ${state.levelName} • Run: ${state.classicTotalScore}")
         } else {
@@ -290,7 +298,7 @@ fun HexGameScreen(
                     }
                     Spacer(modifier = Modifier.height(6.dp))
                     RotationStatusRow(
-                        bannerText = state.rewardBannerText,
+                        bannerText = hexBanner,
                         activeBooster = state.activeBooster,
                         subtitleText = tr("Поле ${state.levelNumber}", "Board ${state.levelNumber}"),
                         rotationState = rotationState,
@@ -355,7 +363,7 @@ fun HexGameScreen(
                     Spacer(modifier = Modifier.height(8.dp))
 
                     RotationStatusRow(
-                        bannerText = state.rewardBannerText,
+                        bannerText = hexBanner,
                         activeBooster = state.activeBooster,
                         subtitleText = subtitleText,
                         rotationState = rotationState,
@@ -465,7 +473,7 @@ fun HexGameScreen(
                 Spacer(modifier = Modifier.height(6.dp))
 
                 RotationStatusRow(
-                    bannerText = state.rewardBannerText,
+                    bannerText = hexBanner,
                     activeBooster = state.activeBooster,
                     subtitleText = subtitleText,
                     rotationState = rotationState,
@@ -935,7 +943,7 @@ private fun BoosterBar(
     StudioBoosterDock(
         boosters = listOf(
             StudioBoosterSpec(
-                icon = ChillIconType.HAMMER,
+                icon = BoosterIcon.HEX_CLEAR,
                 title = tr("Убрать стопку", "Clear stack"),
                 count = hammerCount,
                 price = LevelRepository.BOOSTER_PRICE,
@@ -943,7 +951,7 @@ private fun BoosterBar(
                 onClick = { onBoosterClick(BoosterType.HAMMER) }
             ),
             StudioBoosterSpec(
-                icon = ChillIconType.MOVE_STACK,
+                icon = BoosterIcon.HEX_MOVE,
                 title = tr("Перенос стопки", "Move stack"),
                 count = moveCount,
                 price = LevelRepository.BOOSTER_PRICE,
@@ -951,7 +959,7 @@ private fun BoosterBar(
                 onClick = { onBoosterClick(BoosterType.MOVE) }
             ),
             StudioBoosterSpec(
-                icon = ChillIconType.REFRESH_TRAY,
+                icon = BoosterIcon.HEX_NEW,
                 title = tr("Новые стопки", "New stacks"),
                 count = refreshCount,
                 price = LevelRepository.BOOSTER_PRICE,

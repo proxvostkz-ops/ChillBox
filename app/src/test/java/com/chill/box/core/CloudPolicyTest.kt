@@ -15,4 +15,14 @@ class CloudPolicyTest {
         assertFalse(mayAutoSave("a old","a","old"))
         assertTrue(mayAutoSave("a old","a","new"))
     }
+    @Test fun currentBackupsIncludeJourneyAndRewardKeys() {
+        for (key in listOf("earned_reward_offline_challenge_ARROWS","score_milestone_TETRIS_CLASSIC",
+            "last_solo_game","last_solo_mode")) {
+            assertFalse(isCloudSetting(key,1))
+            assertTrue(isCloudSetting(key,2))
+        }
+        assertTrue(isCloudSetting("chillbox_stars",1))
+        assertFalse(isCloudSetting("unrelated_setting",2))
+    }
+
 }

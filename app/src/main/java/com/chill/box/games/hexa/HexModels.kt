@@ -1,5 +1,7 @@
 package com.chill.box.games.hexa
 
+import com.chill.box.core.GameAnimation
+
 import com.chill.box.core.CampaignDialogEvent
 import com.chill.box.core.TileColor
 import com.chill.box.core.t
@@ -56,8 +58,12 @@ data class FlyingTile(
     val to: HexCoord,
     val toIndex: Int,
     val startTimeNanos: Long,
-    val durationNanos: Long = 220_000_000L
+    val durationNanos: Long = GameAnimation.nanos(220)
 )
+
+// A run can end above other colors. Only its last removed tile carries the total.
+internal fun clearScoreLabel(removed: Int, runSize: Int): String? =
+    if (removed == runSize && runSize >= 10) "+$removed" else null
 
 data class ClearingTile(
     val id: Long,
@@ -65,21 +71,22 @@ data class ClearingTile(
     val coord: HexCoord,
     val stackIndex: Int,
     val startTimeNanos: Long,
-    val durationNanos: Long = 290_000_000L
+    val durationNanos: Long = GameAnimation.nanos(290),
+    val scoreLabel: String? = null
 )
 
 data class StackPulse(
     val id: Long,
     val coord: HexCoord,
     val startTimeNanos: Long,
-    val durationNanos: Long = 240_000_000L
+    val durationNanos: Long = GameAnimation.nanos(240)
 )
 
 data class UnlockPulse(
     val id: Long,
     val coord: HexCoord,
     val startTimeNanos: Long,
-    val durationNanos: Long = 440_000_000L
+    val durationNanos: Long = GameAnimation.nanos(440)
 )
 
 data class LevelConfig(

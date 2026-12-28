@@ -67,21 +67,18 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 fun DuelLobbyOverlay(
     hubVm: HubSettingsViewModel,
     initialGame: HubGame? = null,
-    onOpenPremium: () -> Unit = {},
     onClose: () -> Unit
 ) {
     val palette = LocalAppPalette.current
-    val isPremium = LocalPremium.current
     val settings by hubVm.settings.collectAsState()
     val duel by hubVm.duelState.collectAsState()
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
 
-    // Tab 0 = Find / Join Room (Wi-Fi + Bluetooth), Tab 1 = Create / Host Room, Tab 2 = Online (Premium)
+    // Tab 0 = Find / Join Room (Wi-Fi + Bluetooth), Tab 1 = Create / Host Room, Tab 2 = Online status
     var activeTab by rememberSaveable { mutableIntStateOf(0) }
     var roomNameDraft by rememberSaveable { mutableStateOf("") }
     var manualIpDraft by rememberSaveable { mutableStateOf("") }
-    var onlineCodeDraft by rememberSaveable { mutableStateOf("") }
     var showNameDialog by rememberSaveable { mutableStateOf(false) }
 
     val btPermLauncher = rememberLauncherForActivityResult(
@@ -230,7 +227,7 @@ fun DuelLobbyOverlay(
                         horizontalArrangement = Arrangement.Center
                     ) {
                         ChillVectorIcon(
-                            type = if (isPremium) ChillIconType.NETWORK_PLAY else ChillIconType.DUEL_VS,
+                            type = ChillIconType.DUEL_VS,
                             size = 20.dp,
                             accent = palette.accentSage
                         )
@@ -388,17 +385,11 @@ fun DuelLobbyOverlay(
                                 onClick = { activeTab = 1 }
                             )
                             DuelSegmentChip(
-                                icon = if (isPremium) ChillIconType.NETWORK_PLAY else ChillIconType.LOCK,
+                                icon = ChillIconType.NETWORK_PLAY,
                                 label = tr("Онлайн", "Online"),
-                                selected = activeTab == 2 && isPremium,
+                                selected = activeTab == 2,
                                 modifier = Modifier.weight(1f),
-                                onClick = {
-                                    if (isPremium) {
-                                        activeTab = 2
-                                    } else {
-                                        onOpenPremium()
-                                    }
-                                }
+                                onClick = { activeTab = 2 }
                             )
                         }
 
@@ -563,19 +554,6 @@ fun DuelLobbyOverlay(
                                                 }
                                             }
                                         )
-                                        DuelSegmentChip(
-                                            icon = if (isPremium) ChillIconType.NETWORK_PLAY else ChillIconType.LOCK,
-                                            label = tr("Онлайн", "Online"),
-                                            selected = duel.hostTransport == DuelTransport.ONLINE && isPremium,
-                                            modifier = Modifier.weight(1f),
-                                            onClick = {
-                                                if (isPremium) {
-                                                    hubVm.duelManager.setHostTransport(DuelTransport.ONLINE)
-                                                } else {
-                                                    onOpenPremium()
-                                                }
-                                            }
-                                        )
                                     }
 
                                     Text(
@@ -661,9 +639,7 @@ fun DuelLobbyOverlay(
                                     TactilePrimaryButton(
                                         text = tr("⚔ Создать комнату", "⚔ Create Room"),
                                         onClick = {
-                                            if (duel.hostTransport == DuelTransport.ONLINE && !isPremium) {
-                                                onOpenPremium()
-                                            } else if (duel.hostTransport == DuelTransport.BLUETOOTH && !hubVm.duelManager.hasBluetoothPermissions()) {
+                                            if (duel.hostTransport == DuelTransport.BLUETOOTH && !hubVm.duelManager.hasBluetoothPermissions()) {
                                                 btPermLauncher.launch(hubVm.duelManager.requiredBluetoothPermissions())
                                             } else {
                                                 hubVm.duelManager.hostRoom(
@@ -678,141 +654,12 @@ fun DuelLobbyOverlay(
                                 }
                             }
                         } else {
-                            // --- ONLINE MULTIPLAYER TAB (PREMIUM) ---
-                            Volumetric3DSurface(
-                                modifier = Modifier.fillMaxWidth(),
-                                faceTop = palette.surfaceTop,
-                                faceBottom = palette.surface,
-                                lipColor = palette.surfaceLip,
-                                borderColor = palette.accentBlue,
-                                cornerDp = 20.dp,
-                                depthDp = 5.dp,
-                                showSpecular = false,
-                                contentPadding = PaddingValues(14.dp)
-                            ) {
-                                Column(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        ChillVectorIcon(
-                                            type = ChillIconType.NETWORK_PLAY,
-                                            size = 24.dp,
-                                            tint = palette.textPrimary,
-                                            accent = palette.accentBlue
-                                        )
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = tr("Онлайн-дуэли через интернет", "Online Internet Duels"),
-                                                color = palette.textPrimary,
-                                                fontSize = 15.sp,
-                                                fontWeight = FontWeight.ExtraBold
-                                            )
-                                            Text(
-                                                text = tr("Premium активен • Выбери игру или введи код друга", "Premium active • Pick a game or enter a friend’s code"),
-                                                color = palette.textSecondary,
-                                                fontSize = 12.sp
-                                            )
-                                        }
-                                    }
-
-                                    if (!isCompactH) {
-                                        ChillMascotImage(pose = MascotPose.PLAY_INVITE, size = if (isTablet) 84.dp else 72.dp)
-                                    }
-
-                                    val onlineRows = HubGame.entries.chunked(gameGridCols)
-                                    onlineRows.forEach { pair ->
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                        ) {
-                                            pair.forEach { game ->
-                                                val sel = duel.selectedGame == game
-                                                Volumetric3DSurface(
-                                                    modifier = Modifier.weight(1f),
-                                                    faceTop = if (sel) brightenForCap(palette.accentBlueSoft, 0.2f) else palette.surfaceTop,
-                                                    faceBottom = if (sel) palette.accentBlueSoft else palette.surfaceAlt,
-                                                    lipColor = if (sel) palette.accentSageLip else palette.surfaceLip,
-                                                    borderColor = if (sel) palette.accentBlue else palette.border,
-                                                    cornerDp = 14.dp,
-                                                    depthDp = 4.dp,
-                                                    isAccentFace = sel,
-                                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 7.dp),
-                                                    onClick = { hubVm.duelManager.setSelectedGame(game) }
-                                                ) {
-                                                    Row(
-                                                        modifier = Modifier.fillMaxWidth(),
-                                                        verticalAlignment = Alignment.CenterVertically,
-                                                        horizontalArrangement = Arrangement.spacedBy(7.dp)
-                                                    ) {
-                                                        GamePreviewArtwork(game = game, modifier = Modifier.size(28.dp))
-                                                        Text(
-                                                            text = game.title,
-                                                            color = palette.textPrimary,
-                                                            fontSize = 12.sp,
-                                                            fontWeight = FontWeight.ExtraBold,
-                                                            maxLines = 1,
-                                                            overflow = TextOverflow.Ellipsis,
-                                                            modifier = Modifier.weight(1f)
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-
-                                    TactilePrimaryButton(
-                                        text = tr("🔍 Найти соперника онлайн", "🔍 Quick Online Match"),
-                                        onClick = {
-                                            hubVm.duelManager.showOnlineStatusMessage(
-                                                t(
-                                                    "Поиск соперника для «${duel.selectedGame.title}» готов к работе с твоим сервером ChillBoxServer! Как только сервер будет поднят, здесь начнётся подбор.",
-                                                    "Online matchmaking for ${duel.selectedGame.title} is ready for your ChillBoxServer! Start your server to go live."
-                                                )
-                                            )
-                                        },
-                                        modifier = Modifier.fillMaxWidth()
-                                    )
-
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        OutlinedTextField(
-                                            value = onlineCodeDraft,
-                                            onValueChange = { if (it.length <= 8) onlineCodeDraft = it.uppercase() },
-                                            singleLine = true,
-                                            placeholder = { Text(tr("Код комнаты (6 симв.)", "Room code (6 chars)"), fontSize = 12.sp, color = palette.textSecondary) },
-                                            shape = palette.shape(14.dp),
-                                            colors = OutlinedTextFieldDefaults.colors(
-                                                focusedBorderColor = palette.accentBlue,
-                                                unfocusedBorderColor = palette.border,
-                                                focusedTextColor = palette.textPrimary,
-                                                unfocusedTextColor = palette.textPrimary
-                                            ),
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                        TactileSecondaryButton(
-                                            text = tr("Войти", "Join"),
-                                            compact = true,
-                                            onClick = {
-                                                hubVm.duelManager.showOnlineStatusMessage(
-                                                    t(
-                                                        "Подключение по коду ${onlineCodeDraft.ifBlank { "------" }} активируется после привязки адреса сервера ChillBoxServer.",
-                                                        "Joining by code ${onlineCodeDraft.ifBlank { "------" }} activates once your ChillBoxServer URL is connected."
-                                                    )
-                                                )
-                                            }
-                                        )
-                                    }
-                                }
-                            }
+                            StudioStatusText(
+                                tr("Интернет-дуэли ещё в разработке. Пока можно играть по Wi-Fi и Bluetooth.",
+                                    "Internet duels are in development. Wi-Fi and Bluetooth duels are available now."),
+                                accent = false,
+                                maxLines = 4
+                            )
                         }
                     } else {
                         // --- WAITING / CONNECTED ROOM VIEW ---

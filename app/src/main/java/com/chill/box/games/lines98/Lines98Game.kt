@@ -1,5 +1,7 @@
 package com.chill.box.games.lines98
 
+import com.chill.box.core.GameAnimation
+
 import com.chill.box.core.StarEconomy
 
 import android.app.Application
@@ -58,6 +60,7 @@ import com.chill.box.core.FoxMoves
 import com.chill.box.core.GameFoxy
 import com.chill.box.core.HubGame
 import com.chill.box.core.HubSettingsViewModel
+import com.chill.box.core.RecordSoloJourney
 import com.chill.box.core.LocalAppPalette
 import com.chill.box.core.SharedAboutDialog
 import com.chill.box.core.studioComboBloomShader
@@ -68,6 +71,7 @@ import com.chill.box.core.StudioStatStrip
 import com.chill.box.core.StudioGameTopBar
 import com.chill.box.core.StudioModeMenuScreen
 import com.chill.box.core.StudioModeCardSpec
+import com.chill.box.core.BoosterIcon
 import com.chill.box.core.StudioBoosterSpec
 import com.chill.box.core.StudioBoosterDock
 import com.chill.box.core.ChillIconType
@@ -134,19 +138,19 @@ data class BallPopFx(
     val index: Int,
     val color: TileColor,
     val startTimeNanos: Long,
-    val durationNanos: Long = 240_000_000L
+    val durationNanos: Long = GameAnimation.nanos(240)
 )
 
 data class BallSpawnFx(
     val index: Int,
     val startTimeNanos: Long,
-    val durationNanos: Long = 190_000_000L
+    val durationNanos: Long = GameAnimation.nanos(190)
 )
 
 data class BallShakeFx(
     val index: Int,
     val startTimeNanos: Long,
-    val durationNanos: Long = 220_000_000L
+    val durationNanos: Long = GameAnimation.nanos(220)
 )
 
 private data class Lines98Undo(
@@ -341,7 +345,7 @@ class Lines98ViewModel(app: Application) : AndroidViewModel(app) {
             Lines98Booster.STOP_SPAWN -> {
                 if (cur.skipNextSpawn || cur.isGameOver) return
                 val useFree = cur.stopSpawnCount > 0
-                if (!useFree && !hubVm.trySpendStars(StarEconomy.UTILITY)) {
+                if (!useFree && !hubVm.trySpendStars(StarEconomy.UTILITY, if (duelRng == null) HubGame.LINES_98 else null)) {
                     hubVm.playBlockedBump()
                     showTempBanner(t("Подкопим? Нужно ${StarEconomy.UTILITY} ⭐", "Let’s save up! Need ${StarEconomy.UTILITY} ⭐"))
                     return
@@ -406,7 +410,7 @@ class Lines98ViewModel(app: Application) : AndroidViewModel(app) {
             }
             val price = if (armed == Lines98Booster.REMOVE_BALL) StarEconomy.BASIC else StarEconomy.MAJOR
             val useFree = if (armed == Lines98Booster.REMOVE_BALL) cur.removeCount > 0 else cur.colorBombCount > 0
-            if (!useFree && !hubVm.trySpendStars(price)) {
+            if (!useFree && !hubVm.trySpendStars(price, if (duelRng == null) HubGame.LINES_98 else null)) {
                 hubVm.playBlockedBump()
                 _uiState.update { it.copy(activeBooster = null) }
                 showTempBanner(t("Подкопим? Нужно $price ⭐", "Let’s save up! Need $price ⭐"))
@@ -452,7 +456,7 @@ class Lines98ViewModel(app: Application) : AndroidViewModel(app) {
                 )
             }
             viewModelScope.launch {
-                delay(245L)
+                delay(GameAnimation.millis(245))
                 _uiState.update { it.copy(popFx = emptyList()) }
                 delay(1400L)
                 _uiState.update { st -> if (st.statusBanner == bText) st.copy(statusBanner = null) else st }
@@ -482,7 +486,7 @@ class Lines98ViewModel(app: Application) : AndroidViewModel(app) {
             val shake = BallShakeFx(sel, System.nanoTime())
             _uiState.update { it.copy(shakeFx = shake, statusBanner = t("Шары загородили дорогу", "Orbs are blocking the way")) }
             viewModelScope.launch {
-                delay(240L)
+                delay(GameAnimation.millis(240))
                 _uiState.update { st -> if (st.shakeFx == shake) st.copy(shakeFx = null) else st }
                 delay(1100L)
                 _uiState.update { st ->
@@ -514,12 +518,12 @@ class Lines98ViewModel(app: Application) : AndroidViewModel(app) {
                         path = path,
                         color = movingColor,
                         startTimeNanos = System.nanoTime(),
-                        durationNanos = travelMs * 1_000_000L
+                        durationNanos = GameAnimation.nanos(travelMs)
                     )
                 )
             }
             hubVm.playTileTick(2)
-            delay(travelMs + 10L)
+            delay(GameAnimation.millis(travelMs + 10L))
 
             // Land ball at destination
             boardDuringMove[idx] = movingColor
@@ -527,6 +531,7 @@ class Lines98ViewModel(app: Application) : AndroidViewModel(app) {
 
             // Check if player's move cleared a line of 5+
             val clearedByMove = findLinesToClear(boardDuringMove)
+            if (duelRng == null) hubVm.recordMove(HubGame.LINES_98, clearedByMove.size, clearedByMove.size)
             if (clearedByMove.isNotEmpty()) {
                 hubVm.foxPraise.offer(FoxMoves.orbs(clearedByMove.size))
                 clearBallsAndScore(boardDuringMove, clearedByMove, hubVm)
@@ -580,7 +585,7 @@ class Lines98ViewModel(app: Application) : AndroidViewModel(app) {
                     spawnFx = spawnedIndices.map { ci -> BallSpawnFx(ci, spawnStartNs) }
                 )
             }
-            delay(195L)
+            delay(GameAnimation.millis(195))
             _uiState.update { it.copy(spawnFx = emptyList()) }
 
             // Check if newly spawned balls completed a 5+ line
@@ -627,7 +632,7 @@ class Lines98ViewModel(app: Application) : AndroidViewModel(app) {
         val extra = (count - 5).coerceAtLeast(0)
         val gained = 10 + extra * 4 + extra * (extra - 1).coerceAtLeast(0)
         val baseStars = 4 + extra * 2
-        hubVm.addStars(if (_uiState.value.mode == Lines98Mode.BLIND) (baseStars * 3) / 2 else baseStars)
+        hubVm.addStars(if (_uiState.value.mode == Lines98Mode.BLIND) (baseStars * 3) / 2 else baseStars, if (duelRng == null) HubGame.LINES_98 else null)
         val newScore = _uiState.value.score + gained
         val newBest = maxOf(_uiState.value.bestScore, newScore)
         if (duelRng != null && count >= 6) hubVm.duelManager.sendAttack(1)
@@ -646,7 +651,7 @@ class Lines98ViewModel(app: Application) : AndroidViewModel(app) {
                 statusBanner = banner
             )
         }
-        delay(245L)
+        delay(GameAnimation.millis(245))
         _uiState.update { it.copy(popFx = emptyList()) }
 
         viewModelScope.launch {
@@ -781,6 +786,7 @@ class Lines98ViewModel(app: Application) : AndroidViewModel(app) {
         prefs.edit()
             .putString("${pfx}board", boardStr)
             .putString("${pfx}next_spawns", nextStr)
+            .putBoolean("${pfx}skip_next_spawn", st.skipNextSpawn)
             .putInt("${pfx}score", st.score)
             .putInt("${pfx}best_score", st.bestScore)
             .putInt("b_remove", st.removeCount)
@@ -825,6 +831,7 @@ class Lines98ViewModel(app: Application) : AndroidViewModel(app) {
                 blindCurrentScore = prefs.getInt("blind_score", 0),
                 board = board,
                 nextSpawns = safeNext,
+                skipNextSpawn = prefs.getBoolean("${pfx}skip_next_spawn", false),
                 score = score,
                 bestScore = best,
                 isGameOver = emptyCount == 0,
@@ -843,6 +850,7 @@ fun Lines98GameHost(
     hubVm: HubSettingsViewModel,
     maxSupportedRefreshHz: Int,
     duelSeed: Long? = null,
+    resumeMode: String? = null,
     onOpenDuel: () -> Unit = {},
     onExitToHub: () -> Unit
 ) {
@@ -856,6 +864,15 @@ fun Lines98GameHost(
     val isDuel = duelSeed != null
     val duelState by hubVm.duelState.collectAsState()
     var inModeMenu by rememberSaveable(duelSeed) { mutableStateOf(duelSeed == null) }
+    LaunchedEffect(resumeMode, duelSeed) {
+        if (duelSeed == null && resumeMode != null) {
+            Lines98Mode.entries.firstOrNull { it.name == resumeMode }?.let {
+                vm.selectMode(it)
+                inModeMenu = false
+            }
+        }
+    }
+    RecordSoloJourney(hubVm, HubGame.LINES_98, state.mode.name, duelSeed == null && !inModeMenu, state.bestScore)
     var lastAttackSeq by rememberSaveable(duelSeed) { mutableStateOf(duelState.incomingAttackSeq) }
     LaunchedEffect(duelSeed) {
         if (duelSeed != null) { inModeMenu = false; vm.startDuel(duelSeed) }
@@ -888,7 +905,7 @@ fun Lines98GameHost(
             classicMode = StudioModeCardSpec(
                 title = tr("Классика 9×9", "Classic 9×9"),
                 badge = tr("КЛАССИКА", "CLASSIC"),
-                subtitle = tr("Собирай 5 шаров в ряд. На поле показаны клетки следующих шаров.", "Match 5 orbs in a line. Preview dots show next spawns."),
+                subtitle = tr("Собирай по 5 в ряд до заполнения поля. Точки — новые шары.", "Line up 5 before the board fills. Dots show upcoming balls."),
                 statusText = if (state.classicBestScore > 0) tr("Рекорд: ${state.classicBestScore} • Текущий: ${state.classicCurrentScore}", "Best: ${state.classicBestScore} • Now: ${state.classicCurrentScore}") else tr("Спокойный классический режим", "Calm classic mode"),
                 icon = ChillIconType.ORB,
                 isChallenge = false,
@@ -959,16 +976,13 @@ fun Lines98GameHost(
         state.spawnFx.isNotEmpty() ||
         state.shakeFx != null
     LaunchedEffect(hasActiveFx, state.lastClearPopupNanos, state.selectedIndex, state.selectedAtNanos) {
-        val popEnd = if (state.lastClearPopupNanos > 0L) state.lastClearPopupNanos + 560_000_000L else 0L
-        val bounceEnd = maxOf(if (state.selectedIndex != null) state.selectedAtNanos + 1_600_000_000L else 0L, popEnd)
+        val popEnd = if (state.lastClearPopupNanos > 0L) state.lastClearPopupNanos + GameAnimation.nanos(560) else 0L
+        val bounceEnd = maxOf(if (state.selectedIndex != null) state.selectedAtNanos + GameAnimation.nanos(1600) else 0L, popEnd)
         if (!hasActiveFx && System.nanoTime() >= bounceEnd) return@LaunchedEffect
         while (true) {
             val moving = hasActiveFx || frameTimeNanos < popEnd
             if (moving) signalMotion()
-            val now = withFrameNanos { vsync ->
-                frameTimeNanos = vsync
-                vsync
-            }
+            val now = withFrameNanos { System.nanoTime().also { frameTimeNanos = it } }
             if (!hasActiveFx && now >= bounceEnd) break
             if (!moving) kotlinx.coroutines.delay(25L)
         }
@@ -1061,8 +1075,8 @@ fun Lines98GameHost(
                     val isSelected = state.selectedIndex == idx
                     if (isSelected) {
                         val elapsed = frameTimeNanos - state.selectedAtNanos
-                        val bounce = if (elapsed < 1_600_000_000L) {
-                            abs(sin((elapsed / 1_000_000_000.0) * 7.5)).toFloat() * cell * 0.12f
+                        val bounce = if (elapsed < GameAnimation.nanos(1600)) {
+                            abs(sin(GameAnimation.seconds(elapsed) * 7.5)).toFloat() * cell * 0.12f
                         } else {
                             cell * 0.08f
                         }
@@ -1085,13 +1099,13 @@ fun Lines98GameHost(
 
                     val shake = state.shakeFx
                     if (shake != null && shake.index == idx) {
-                        val t = ((frameTimeNanos - shake.startTimeNanos) / shake.durationNanos.toFloat()).coerceIn(0f, 1f)
+                        val t = GameAnimation.progress(frameTimeNanos, shake.startTimeNanos, shake.durationNanos)
                         cx += sin(t * PI * 4.0).toFloat() * cell * 0.14f * (1f - t)
                     }
 
                     val spFx = spawnMap[idx]
                     if (spFx != null) {
-                        val t = ((frameTimeNanos - spFx.startTimeNanos) / spFx.durationNanos.toFloat()).coerceIn(0f, 1f)
+                        val t = GameAnimation.progress(frameTimeNanos, spFx.startTimeNanos, spFx.durationNanos)
                         scale *= (0.18f + 0.82f * ChillMotion.easeOutBack(t, overshoot = 1.55f)).coerceAtMost(1.16f)
                     }
 
@@ -1111,7 +1125,7 @@ fun Lines98GameHost(
 
             val travel = state.travelAnim
             if (travel != null && travel.path.size >= 2) {
-                val rawT = ((frameTimeNanos - travel.startTimeNanos) / travel.durationNanos.toFloat()).coerceIn(0f, 1f)
+                val rawT = GameAnimation.progress(frameTimeNanos, travel.startTimeNanos, travel.durationNanos)
                 val smoothT = ChillMotion.easeInOutCubic(rawT)
                 val segCount = travel.path.size - 1
                 val exactPos = smoothT * segCount
@@ -1138,7 +1152,7 @@ fun Lines98GameHost(
             }
 
             for (fx in state.popFx) {
-                val rawT = ((frameTimeNanos - fx.startTimeNanos) / fx.durationNanos.toFloat()).coerceIn(0f, 1f)
+                val rawT = GameAnimation.progress(frameTimeNanos, fx.startTimeNanos, fx.durationNanos)
                 val t = 1f - (1f - rawT) * (1f - rawT)
                 val r = fx.index / L98_SIZE
                 val c = fx.index % L98_SIZE
@@ -1168,7 +1182,7 @@ fun Lines98GameHost(
             }
 
             if (palette.areEffectsEnabled && state.lastClearGain > 0 && state.lastClearPopupNanos > 0L) {
-                val pt = ((frameTimeNanos - state.lastClearPopupNanos) / 550_000_000f).coerceIn(0f, 1f)
+                val pt = ((frameTimeNanos - state.lastClearPopupNanos) / GameAnimation.nanos(550).toFloat()).coerceIn(0f, 1f)
                 if (pt < 1f) {
                     val pc = state.lastClearCenterIdx % L98_SIZE
                     val pr = state.lastClearCenterIdx / L98_SIZE
@@ -1195,7 +1209,7 @@ fun Lines98GameHost(
 
             val l98Boosters = listOf(
                 StudioBoosterSpec(
-                    icon = ChillIconType.HAMMER,
+                    icon = BoosterIcon.ORB_REMOVE,
                     title = tr("Убрать шар", "Remove orb"),
                     count = state.removeCount,
                     price = StarEconomy.BASIC,
@@ -1204,7 +1218,7 @@ fun Lines98GameHost(
                     onClick = { vm.onBoosterClicked(Lines98Booster.REMOVE_BALL, hubVm) }
                 ),
                 StudioBoosterSpec(
-                    icon = ChillIconType.BOMB,
+                    icon = BoosterIcon.ORB_COLOR,
                     title = tr("Убрать цвет", "Clear color"),
                     count = state.colorBombCount,
                     price = StarEconomy.MAJOR,
@@ -1213,7 +1227,7 @@ fun Lines98GameHost(
                     onClick = { vm.onBoosterClicked(Lines98Booster.COLOR_BOMB, hubVm) }
                 ),
                 StudioBoosterSpec(
-                    icon = ChillIconType.STOP_SHIELD,
+                    icon = BoosterIcon.ORB_GUARD,
                     title = tr("Без новых шаров", "No new orbs"),
                     count = state.stopSpawnCount,
                     price = StarEconomy.UTILITY,
@@ -1223,6 +1237,9 @@ fun Lines98GameHost(
                     onClick = { vm.onBoosterClicked(Lines98Booster.STOP_SPAWN, hubVm) }
                 )
             )
+            val openCells = if (!isDuel && state.mode == Lines98Mode.CLASSIC && !state.isAnimating &&
+                !state.skipNextSpawn) state.board.count { it == null } else 0
+            val spaceHint = if (openCells in 1..6) tr("Свободно: $openCells", "Free: $openCells") else null
             val l98BannerOverride = when (state.activeBooster) {
                 Lines98Booster.REMOVE_BALL -> tr("🔨 Коснись шара — уберу его", "🔨 Tap an orb to pop it")
                 Lines98Booster.COLOR_BOMB -> tr("💣 Выбери шар — уберём весь цвет", "💣 Tap an orb to clear that color")
@@ -1300,8 +1317,8 @@ fun Lines98GameHost(
                                     contentAlignment = Alignment.Center
                                 ) {
                                     StudioStatusText(
-                                        text = l98BannerOverride ?: tr("Следующие шары", "Next orbs"),
-                                        accent = l98BannerOverride != null,
+                                        text = l98BannerOverride ?: spaceHint ?: tr("Следующие шары", "Next orbs"),
+                                        accent = l98BannerOverride != null || spaceHint != null,
                                         fontSizeSp = if (compactH) 12 else 14,
                                         maxLines = 1
                                     )
@@ -1404,7 +1421,7 @@ fun Lines98GameHost(
                             )
                         } else {
                             Text(
-                                text = tr("Следующие:  ", "Next:  "),
+                                text = spaceHint?.plus("  ") ?: tr("Следующие:  ", "Next:  "),
                                 color = palette.textSecondary,
                                 fontSize = if (palette.isRetro) 15.sp else 16.sp,
                                 fontWeight = FontWeight.Bold,

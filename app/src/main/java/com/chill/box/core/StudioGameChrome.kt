@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -24,16 +23,12 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -52,7 +47,7 @@ internal fun Modifier.openStarPanelOnClick(): Modifier {
 }
 
 data class StudioBoosterSpec(
-    val icon: ChillIconType,
+    val icon: BoosterIcon,
     val title: String,
     val count: Int,
     val price: Int,
@@ -167,9 +162,9 @@ fun StudioStatStrip(
     midIcon: ChillIconType? = ChillIconType.TROPHY
 ) {
     val palette = LocalAppPalette.current
-    val animLeft by animateIntAsState(targetValue = leftValue, animationSpec = tween(240), label = "stat_l")
-    val animMid by animateIntAsState(targetValue = midValue, animationSpec = tween(240), label = "stat_m")
-    val animStars by animateIntAsState(targetValue = stars, animationSpec = tween(240), label = "stat_s")
+    val animLeft by animateIntAsState(targetValue = leftValue, animationSpec = tween(GameAnimation.millis(240).toInt()), label = "stat_l")
+    val animMid by animateIntAsState(targetValue = midValue, animationSpec = tween(GameAnimation.millis(240).toInt()), label = "stat_m")
+    val animStars by animateIntAsState(targetValue = stars, animationSpec = tween(GameAnimation.millis(240).toInt()), label = "stat_s")
     val shape = palette.shape(18.dp)
 
     Box(
@@ -372,7 +367,7 @@ private fun StudioBoosterChip(
     val borderCol = if (spec.active) palette.accentSage else palette.border
 
     Volumetric3DSurface(
-        modifier = if (ultraCompact) modifier.semantics { contentDescription = spec.title } else modifier,
+        modifier = modifier,
         faceTop = faceTop,
         faceBottom = faceBot,
         lipColor = lip,
@@ -438,43 +433,18 @@ private fun StudioBoosterChip(
                     }
                 }
             }
-            if (!ultraCompact) {
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = spec.title,
-                    color = if (spec.active) palette.textPrimary else palette.textSecondary,
-                    fontSize = if (compact) 10.sp else 11.sp,
-                    lineHeight = if (compact) 12.sp else 13.sp,
-                    fontWeight = FontWeight.Bold,
-                    textAlign = TextAlign.Center,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = spec.title,
+                color = if (spec.active) palette.textPrimary else palette.textSecondary,
+                fontSize = if (ultraCompact || compact) 10.sp else 11.sp,
+                lineHeight = if (ultraCompact || compact) 12.sp else 13.sp,
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center,
+                maxLines = if (ultraCompact) 1 else 2,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }
 
-@Composable
-private fun BoosterArtwork(icon: ChillIconType, size: Dp, active: Boolean, alpha: Float) {
-    val p = LocalAppPalette.current
-    val frame = p.shape(if (p.isCartoon) 9.dp else 6.dp)
-    val accent = if (active) p.accentSage else p.accentBlue
-    val lip = if (active) p.accentSageLip else p.surfaceLip
-    val face = if (active) p.accentSageSoft else p.surfaceTop
-    val rim = if (p.isHighContrast) p.textPrimary else accent.copy(alpha = 0.65f)
-    val finish = if (p.isLowPoly) {
-        Brush.linearGradient(listOf(face, face, lip, p.recessedFill))
-    } else {
-        Brush.verticalGradient(listOf(face, p.recessedFill, lip))
-    }
-    Box(Modifier.size(size).alpha(alpha).background(lip, frame)) {
-        Box(
-            modifier = Modifier.matchParentSize().padding(bottom = 2.dp)
-                .background(finish, frame).border(p.frameBorderDp(1.dp), rim, frame),
-            contentAlignment = Alignment.Center
-        ) {
-            ChillVectorIcon(icon, size = size * 0.84f, tint = p.textPrimary, accent = accent)
-        }
-    }
-}

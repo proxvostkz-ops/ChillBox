@@ -54,6 +54,9 @@ class TownArt(val style:VisualStyle,val theme:GameTheme,private val streaming:Bo
     private val pixel=style==VisualStyle.RETRO_8BIT||style==VisualStyle.ARCADE_16BIT
     private val p=Paint(Paint.ANTI_ALIAS_FLAG)
     private val blit=Paint().apply{isFilterBitmap=!pixel}
+    private val unpoweredBlit = Paint(blit).apply {
+        colorFilter = ColorMatrixColorFilter(ColorMatrix().apply { setSaturation(0f) })
+    }
     private val rect=RectF()
     private val path=Path()
     private val grass=if(night)0x30584d else 0x91b379
@@ -81,7 +84,7 @@ class TownArt(val style:VisualStyle,val theme:GameTheme,private val streaming:Bo
         drawLine(x.toFloat(),y.toFloat(),u.toFloat(),v.toFloat(),p)
     }
     // Hold every visible model at the selected resolution, even on a dense
-    // 16×16 map. Repeated buildings share a layer regardless of their tile.
+    // 24×24 map. Repeated buildings share a layer regardless of their tile.
     private var previousCells:List<Lot>?=null
     private var variants=0
     private var limit=512
@@ -144,7 +147,7 @@ class TownArt(val style:VisualStyle,val theme:GameTheme,private val streaming:Bo
 
     // Reuse a previously drawn tile during pinch zoom. A cold miss needs only
     // a small preview until the worker produces the full resolution layer.
-    private val previousSize by lazy(LazyThreadSafetyMode.NONE) { IntArray(64*4*16) }
+    private val previousSize by lazy(LazyThreadSafetyMode.NONE) { IntArray(ART_SLOTS*4*16) }
     private val grassLines by lazy(LazyThreadSafetyMode.NONE) { makeGrassLines() }
     private fun makeGrassLines()=Array(44){seed->
         FloatArray(32*4).apply {
@@ -159,7 +162,7 @@ class TownArt(val style:VisualStyle,val theme:GameTheme,private val streaming:Bo
             }
         }
     }
-    private fun Canvas.layer(id:Int,lv:Int,links:Int,width:Float){
+    private fun Canvas.layer(id:Int,lv:Int,links:Int,width:Float,need:Need?=null){
         val resolution=when{
             style==VisualStyle.RETRO_8BIT->if(width<240)112 else 224
             width<=145->144
@@ -168,16 +171,16 @@ class TownArt(val style:VisualStyle,val theme:GameTheme,private val streaming:Bo
             width<355->352
             else->512
         }.coerceAtMost(limit)
-        val top=when(id){1,2,3->56;32,50,63->240;12,52,54,14,47,38,39,36,37,13,35->184;else->148}
-        val safeId=id.coerceIn(0,63)
+        val top=when(id){1,2,3->56;32,50,63,in collectibleIds->240;12,52,54,14,47,38,39,36,37,13,35->184;else->148}
+        val safeId=id.coerceIn(0,ART_SLOTS-1)
         val safeLv=lv.coerceIn(0,3)
         val safeLinks=links.coerceIn(0,15)
-        val key=(((resolution*64+safeId)*4+safeLv)*16+safeLinks)
+        val key=(((resolution*ART_SLOTS+safeId)*4+safeLv)*16+safeLinks)
         val model=(safeId*4+safeLv)*16+safeLinks
         val prevKey=if(model in previousSize.indices) previousSize[model] else 0
         val bitmap=layers.get(key)?.also{ if(streaming && model in previousSize.indices) previousSize[model]=key } ?: if(streaming && resolution>144){
             synchronized(todo){ if(key !in todo) todo[key]=Request(key,safeId,safeLv,safeLinks,top,resolution) }
-            val small=144*64*4*16+model
+            val small=144*ART_SLOTS*4*16+model
             layers.get(prevKey) ?: layers.get(small) ?: raster(safeId,safeLv,safeLinks,top,144).also {
                 layers.put(small,it)
                 if(model in previousSize.indices) previousSize[model]=small
@@ -189,17 +192,18 @@ class TownArt(val style:VisualStyle,val theme:GameTheme,private val streaming:Bo
             }
         }
         rect.set(-50f,-top*.5f,50f,26f)
-        drawBitmap(bitmap,null,rect,blit)
+        drawBitmap(bitmap,null,rect,if(need==Need.POWER) unpoweredBlit else blit)
     }
     fun icon(canvas:Canvas,id:Int)=with(canvas){
         shape(grass,0,-25,50,0,0,25,-50,0)
         layer(id,1,3,130f)
     }
-    fun portrait(canvas:Canvas,lot:Lot,w:Float,h:Float)=with(canvas){
+    fun portrait(canvas:Canvas,lot:Lot,w:Float,h:Float,need:Need?=null)=with(canvas){
         val upper=when(lot.id){
-            32,50,63->112f
+            32,50,63,in collectibleIds->112f
             12,52,54,35,36,37,38,39,14,31->84f
             in 1..4,16,17,22,41,42,43,46->33f
+            55,56->58f
             else->68f
         }
         val zoom=minOf(w/108f,h/(upper+32f))
@@ -208,7 +212,7 @@ class TownArt(val style:VisualStyle,val theme:GameTheme,private val streaming:Bo
         scale(zoom,zoom)
         shape(shade(grass,.6f),-50,0,0,25,50,0,50,4,0,29,-50,4)
         shape(grass,0,-25,50,0,0,25,-50,0)
-        layer(lot.id,lot.lv,3,512f)
+        layer(lot.id,lot.lv,3,512f,need)
         restore()
     }
     fun draw(canvas:Canvas,t:Town,scale:Float,cx:Float,cy:Float,pick:Int=-1,ghost:Int=-1){
@@ -243,6 +247,7 @@ class TownArt(val style:VisualStyle,val theme:GameTheme,private val streaming:Bo
                         drawLines(strokes,64,64,p)
                     }
                 }else{
+                    val need=lot.mapWarning(stats.needs[i])
                     if(lot.id!=0){
                         var mask=0
                         if(lot.id in 1..3){
@@ -255,9 +260,13 @@ class TownArt(val style:VisualStyle,val theme:GameTheme,private val streaming:Bo
                         val detail=if(lot.id in 2..3)when((x+2*y+lot.lv)%5){
                             0->2; 3->3; else->1
                         } else lot.lv
-                        layer(lot.id,detail,mask,100*scale)
+                        layer(lot.id,detail,mask,100*scale,need)
                     }
-                    if(i in stats.needs){
+                    if(need==Need.POWER){
+                        disk(26,-22,11,if(contrast) 0x000000 else 0x313d49)
+                        shape(0xffdd73,27,-31,21,-21,26,-21,25,-14,32,-24,27,-24)
+                        line(19,-29,34,-15,2,0xffffff)
+                    }else if(need!=null){
                         disk(26,-22,9,0xc44532);line(26,-27,26,-22,3,0xffffff);disk(26,-18,1,0xffffff)
                     }
                     if(i==pick){line(-46,1,0,24,4,gold);line(0,24,46,1,4,gold)}
@@ -269,7 +278,7 @@ class TownArt(val style:VisualStyle,val theme:GameTheme,private val streaming:Bo
         }
     }
 
-    fun postcard(context:Context,t:Town,ru:Boolean,showFox:Boolean,cityName:String="ChillTown"):Intent {
+    fun postcard(context:Context,t:Town,ru:Boolean,showFox:Boolean,cityName:String,portrait:Int):Intent {
         val bmp=Bitmap.createBitmap(1080,1350,Bitmap.Config.ARGB_8888)
         try{
             val canvas=Canvas(bmp)
@@ -282,8 +291,11 @@ class TownArt(val style:VisualStyle,val theme:GameTheme,private val streaming:Bo
             canvas.drawText("${t.n} × ${t.n}   •   ${t.stats.active} "+(if(ru)"зданий" else "buildings")+"   •   ${t.stats.rating}%",540f,212f,p)
             draw(canvas,t,980f/(100*t.n),540f,690f)
             if(showFox){
-            val fox=BitmapFactory.decodeResource(context.resources,com.chill.box.R.drawable.mascot_greeting)
-            canvas.drawBitmap(fox,null,Rect(423,986,657,1220),p)
+                val fox = BitmapFactory.decodeResource(context.resources, portrait)
+                val scale = 234f / maxOf(fox.width, fox.height)
+                val halfW = (fox.width * scale / 2).toInt()
+                val halfH = (fox.height * scale / 2).toInt()
+                canvas.drawBitmap(fox, null, Rect(540-halfW,1103-halfH,540+halfW,1103+halfH), p)
             }
             p.textSize=44f;p.color=c(if(night)gold else ink)
             canvas.drawText("ChillBox",540f,1280f,p)

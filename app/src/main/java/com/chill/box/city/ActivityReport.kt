@@ -24,7 +24,7 @@ private fun percent(a:Int,b:Int)=if(b==0)"—" else "${(share(a,b)*100).roundToI
     val p=LocalAppPalette.current
     val scroll=rememberScrollState()
     BoxWithConstraints(Modifier.fillMaxWidth().border(p.frameBorderDp(1.5.dp),p.border,p.shape(14.dp)).clip(p.shape(14.dp)).background(p.surfaceAlt)){
-        val width=maxOf(maxWidth,312.dp*androidx.compose.ui.platform.LocalDensity.current.fontScale.coerceAtLeast(1f))
+        val width=maxOf(maxWidth,276.dp*androidx.compose.ui.platform.LocalDensity.current.fontScale.coerceAtLeast(1f))
         Column(Modifier.horizontalScroll(scroll).width(width)){
             @Composable fun line(row:Metric,strong:Boolean,odd:Boolean){
                 val font=if(strong)FontWeight.Bold else FontWeight.Normal
@@ -59,21 +59,30 @@ private fun percent(a:Int,b:Int)=if(b==0)"—" else "${(share(a,b)*100).roundToI
     val s=town.stats
     var tab by rememberSaveable{mutableIntStateOf(0)}
     fun txt(a:String,b:String)=if(ru)a else b
-    val titles=if(ru)listOf("Экономика","Энергия","Жители") else listOf("Economy","Energy","People")
+    val titles=if(ru)listOf("Экономика","Энергия","Жители","Экология") else listOf("Economy","Energy","People","Ecology")
     TownDialog(close,wide=true){
         Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){
             TownHeading(txt("Показатели города","City statistics"),ChillIconType.NUMBERS,Modifier.weight(1f))
             TactileSecondaryButton(text=txt("Закрыть","Close"),compact=true,onClick=close)
         }
         val p=LocalAppPalette.current
-        Strip{titles.forEachIndexed{i,name->TownChoice(name,i==tab){tab=i}}}
+        BoxWithConstraints(Modifier.fillMaxWidth()){
+            val count=if(maxWidth>=464.dp*androidx.compose.ui.platform.LocalDensity.current.fontScale)4 else 2
+            Column(verticalArrangement=Arrangement.spacedBy(5.dp)){
+                for(start in titles.indices step count){
+                    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min),horizontalArrangement=Arrangement.spacedBy(5.dp)){
+                        for(i in start until start+count)TownChoice(titles[i],i==tab,Modifier.weight(1f).fillMaxHeight()){tab=i}
+                    }
+                }
+            }
+        }
         HorizontalDivider(color=p.border.copy(alpha=0.32f),thickness=1.dp)
             key(tab){
                 Column(Modifier.weight(1f,fill=false).clipToBounds().verticalScroll(rememberScrollState()).padding(top=2.dp,bottom=8.dp),
                     verticalArrangement=Arrangement.spacedBy(10.dp)){
                     when(tab){
                         0->{
-                            val names=if(ru)listOf("Транспорт","Коммунальные службы","Торговля","Жильё","Производство","Среда и культура","Достопримечательности")
+                            val names=if(ru)listOf("Транспорт","Коммунальные службы","Торговля","Жильё","Производство","Среда и культура","Достопри\u00ADмечатель\u00ADности")
                                 else listOf("Transport","Utilities","Commerce","Housing","Industry","Parks & culture","Landmarks")
                             Label(txt("Выпуск по отраслям","Output by sector"),true)
                             DataGrid(Metric(txt("Отрасль","Sector"),txt("В работе","Active"),txt("Выпуск","Output")),
@@ -101,10 +110,10 @@ private fun percent(a:Int,b:Int)=if(b==0)"—" else "${(share(a,b)*100).roundToI
                             Label(txt("Занятые подключения указаны из числа доступных. Реактор питает все здания в радиусе 6 клеток. Свободная станция может быть слишком далеко.",
                                 "Usage shows connected buildings against capacity. A reactor powers all buildings within 6 tiles. A free station may be out of range."))
                         }
-                        else->{
+                        2->{
                             Label(txt("Жителей  ","Residents  ")+s.population+" / "+model.housing+
                                 txt("\nС доступом к дорогам  ","\nWith road access  ")+model.servedByRoad,true)
-                            val names=if(ru)listOf("Покупки","Производство","Прогулки и игры","Учёба и досуг","Достопримечательности")
+                            val names=if(ru)listOf("Покупки","Производство","Прогулки и игры","Учёба и досуг","Достопри\u00ADмечатель\u00ADности")
                                 else listOf("Shopping","Industry","Play & walks","Learning & leisure","Landmarks")
                             DataGrid(Metric(txt("Рядом с домом","Near home"),txt("Жителей","People"),txt("Доля","Share")),
                                 model.destinations.mapIndexed{i,d->Metric(names[i],d.people.toString(),percent(d.people,s.population),share(d.people,s.population))})
@@ -114,6 +123,23 @@ private fun percent(a:Int,b:Int)=if(b==0)"—" else "${(share(a,b)*100).roundToI
                                 model.destinations.mapIndexed{i,d->Metric(names[i],d.count.toString(),d.links.toString())})
                             Label(txt("Связь — пара «жилой дом и доступное место». Это возможные маршруты, а не счётчик визитов.",
                                 "Each link pairs an occupied home with a nearby destination. These are potential routes, not recorded visits."))
+                        }
+                        else -> {
+                            val eco = s.ecology
+                            Label(txt("Экология ", "Ecology ") + eco.score + "/100", true)
+                            DataGrid(Metric(txt("Отходы", "Waste"), txt("В сутки", "Per day"), txt("Доля", "Share")), listOf(
+                                Metric(txt("От жителей", "From homes"), eco.householdWaste.toString(), percent(eco.householdWaste, eco.waste)),
+                                Metric(txt("От предприятий", "From businesses"), eco.businessWaste.toString(), percent(eco.businessWaste, eco.waste)),
+                                Metric(txt("Переработано", "Processed"), eco.processed.toString(), percent(eco.processed, eco.waste), share(eco.processed, eco.waste)),
+                                Metric(txt("Осталось", "Unprocessed"), eco.unprocessed.toString(), percent(eco.unprocessed, eco.waste)),
+                            ), Metric(txt("Всего", "Total"), eco.waste.toString(), "—"))
+                            Label(txt("Мощность завода в сутки ", "Processing capacity per day ") + eco.capacity)
+                            Label(txt("Выбросы ", "Emissions ") + eco.emissions + txt(" · Поглощение зеленью ",
+                                " · Absorbed by greenery ") + minOf(eco.emissions, eco.greenery) + "/" + eco.greenery)
+                            Label(txt("Каждые 15 жителей дают одну единицу отходов в сутки с округлением вверх. Торговля и заводы добавляют свои отходы.",
+                                "Every 15 residents generate one waste unit per day, rounded up. Shops and factories add their own waste."))
+                            Label(txt("Отходы перерабатывает подключённый завод. Деревья и парки поглощают выбросы. Каждая единица остатка отходов снижает экологию на 2 балла, каждая единица выбросов сверх поглощения — на 1.",
+                                "A connected and powered plant processes waste. Trees and parks absorb emissions. Each unprocessed waste unit costs 2 ecology points, and each remaining emission unit costs 1."))
                         }
                     }
                 }

@@ -1,5 +1,7 @@
 package com.chill.box.games.hexa
 
+import com.chill.box.core.GameAnimation
+
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -16,18 +18,28 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.chill.box.core.HubSettingsViewModel
+import com.chill.box.core.HubGame
+import com.chill.box.core.RecordSoloJourney
 
 @Composable
 fun HexaGameHost(
     hubVm: HubSettingsViewModel,
     maxSupportedRefreshHz: Int,
     duelSeed: Long? = null,
+    resumeMode: String? = null,
     onOpenDuel: () -> Unit = {},
     onExitToHub: () -> Unit
 ) {
     val vm: HexGameViewModel = viewModel()
     val state by vm.uiState.collectAsState()
 
+    LaunchedEffect(resumeMode, duelSeed) {
+        if (duelSeed == null && resumeMode != null) {
+            HexGameMode.entries.firstOrNull { it.name == resumeMode }?.let(vm::openMode)
+        }
+    }
+    RecordSoloJourney(hubVm, HubGame.HEXA_SORT, state.mode.name, duelSeed == null &&
+        state.screen == HexSubScreen.GAME, state.infinityBestScore.takeIf { state.mode == HexGameMode.INFINITY })
     val sharedStars by hubVm.stars.collectAsState()
     LaunchedEffect(vm, hubVm) {
         vm.attachHubVm(hubVm)
@@ -69,8 +81,8 @@ fun HexaGameHost(
     AnimatedContent(
         targetState = state.screen,
         transitionSpec = {
-            val specIn = tween<Float>(250, easing = FastOutSlowInEasing)
-            val specOut = tween<Float>(180, easing = FastOutSlowInEasing)
+            val specIn = tween<Float>(GameAnimation.millis(250).toInt(), easing = FastOutSlowInEasing)
+            val specOut = tween<Float>(GameAnimation.millis(180).toInt(), easing = FastOutSlowInEasing)
             if (targetState == HexSubScreen.GAME) {
                 (fadeIn(specIn) + scaleIn(initialScale = 0.95f, animationSpec = specIn))
                     .togetherWith(fadeOut(specOut) + scaleOut(targetScale = 1.03f, animationSpec = specOut))

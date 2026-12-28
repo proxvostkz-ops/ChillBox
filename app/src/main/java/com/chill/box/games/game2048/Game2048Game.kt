@@ -1,5 +1,7 @@
 package com.chill.box.games.game2048
 
+import com.chill.box.core.GameAnimation
+
 import com.chill.box.core.StarEconomy
 
 import android.app.Application
@@ -67,6 +69,7 @@ import com.chill.box.core.FoxMoves
 import com.chill.box.core.GameFoxy
 import com.chill.box.core.HubGame
 import com.chill.box.core.HubSettingsViewModel
+import com.chill.box.core.RecordSoloJourney
 import com.chill.box.core.LocalAppPalette
 import com.chill.box.core.SharedAboutDialog
 import com.chill.box.core.rememberStudioTypeface
@@ -75,6 +78,7 @@ import com.chill.box.core.StudioStatStrip
 import com.chill.box.core.StudioGameTopBar
 import com.chill.box.core.StudioModeMenuScreen
 import com.chill.box.core.StudioModeCardSpec
+import com.chill.box.core.BoosterIcon
 import com.chill.box.core.StudioBoosterSpec
 import com.chill.box.core.StudioBoosterDock
 import com.chill.box.core.ChillIconType
@@ -127,8 +131,8 @@ private fun canMergePair(a: Int, b: Int, mode: Game2048Mode): Boolean {
     return ia >= 0 && ib >= 0 && abs(ia - ib) == 1
 }
 
-private fun nextStepValue(v: Int, mode: Game2048Mode): Int {
-    if (mode == Game2048Mode.CLASSIC) return (v * 2).coerceAtMost(32768)
+internal fun nextStepValue(v: Int, mode: Game2048Mode): Int {
+    if (mode == Game2048Mode.CLASSIC) return if (v <= 16384) v * 2 else v
     val idx = FIB_SEQ.indexOf(v)
     return if (idx in 0 until FIB_SEQ.lastIndex) FIB_SEQ[idx + 1] else v
 }
@@ -330,7 +334,7 @@ class Game2048ViewModel(app: Application) : AndroidViewModel(app) {
                     return
                 }
                 val useFree = cur.sweepCount > 0
-                if (!useFree && !hubVm.trySpendStars(StarEconomy.CONTROL)) {
+                if (!useFree && !hubVm.trySpendStars(StarEconomy.CONTROL, if (duelRng == null) HubGame.GAME_2048 else null)) {
                     hubVm.playBlockedBump()
                     _uiState.update { it.copy(statusBanner = t("Подкопим? Нужно ${StarEconomy.CONTROL} ⭐", "Let’s save up! Need ${StarEconomy.CONTROL} ⭐")) }
                     return
@@ -396,7 +400,7 @@ class Game2048ViewModel(app: Application) : AndroidViewModel(app) {
                 return
             }
             val useFree = cur.removeCount > 0
-            if (!useFree && !hubVm.trySpendStars(StarEconomy.TACTICAL)) {
+            if (!useFree && !hubVm.trySpendStars(StarEconomy.TACTICAL, if (duelRng == null) HubGame.GAME_2048 else null)) {
                 hubVm.playBlockedBump()
                 _uiState.update { it.copy(activeBooster = null, statusBanner = t("Подкопим? Нужно ${StarEconomy.TACTICAL} ⭐", "Let’s save up! Need ${StarEconomy.TACTICAL} ⭐")) }
                 return
@@ -421,8 +425,13 @@ class Game2048ViewModel(app: Application) : AndroidViewModel(app) {
             saveSession()
         } else if (armed == Game2048Booster.DOUBLE_TILE) {
             val doubled = nextStepValue(v, cur.mode)
+            if (doubled <= v) {
+                hubVm.playBlockedBump()
+                _uiState.update { it.copy(statusBanner = t("У этой плитки уже предел повышения", "This tile cannot be upgraded")) }
+                return
+            }
             val useFree = cur.doubleCount > 0
-            if (!useFree && !hubVm.trySpendStars(StarEconomy.POWER)) {
+            if (!useFree && !hubVm.trySpendStars(StarEconomy.POWER, if (duelRng == null) HubGame.GAME_2048 else null)) {
                 hubVm.playBlockedBump()
                 _uiState.update { it.copy(activeBooster = null, statusBanner = t("Подкопим? Нужно ${StarEconomy.POWER} ⭐", "Let’s save up! Need ${StarEconomy.POWER} ⭐")) }
                 return
@@ -539,8 +548,9 @@ class Game2048ViewModel(app: Application) : AndroidViewModel(app) {
         val newScore = cur.score + gained
         val newBest = maxOf(cur.bestScore, newScore)
         val maxMerge = pops.filter { it.isMerge }.maxOfOrNull { it.value } ?: 0
+        if (duelRng == null) hubVm.recordMove(HubGame.GAME_2048, mergedCount, maxMerge)
         if (duelRng != null && maxMerge >= 128) hubVm.duelManager.sendAttack(1)
-        if (maxMerge >= 2048) hubVm.addStars(24) else if (maxMerge >= 256) hubVm.addStars(5) else if (maxMerge >= 64) hubVm.addStars(1)
+        if (maxMerge >= 2048) hubVm.addStars(24, if (duelRng == null) HubGame.GAME_2048 else null) else if (maxMerge >= 256) hubVm.addStars(5, if (duelRng == null) HubGame.GAME_2048 else null) else if (maxMerge >= 64) hubVm.addStars(1, if (duelRng == null) HubGame.GAME_2048 else null)
         val justWon = !cur.reached2048 && next.any { it >= cur.mode.winTarget }
         val gameOver = !hasAnyMove(next, cur.mode)
         val trueDeadlock = gameOver && !canOneStepUndoHelp(cur.grid, cur.mode)
@@ -835,6 +845,7 @@ fun Game2048Host(
     hubVm: HubSettingsViewModel,
     maxSupportedRefreshHz: Int,
     duelSeed: Long? = null,
+    resumeMode: String? = null,
     onOpenDuel: () -> Unit = {},
     onExitToHub: () -> Unit
 ) {
@@ -848,6 +859,15 @@ fun Game2048Host(
     val isDuel = duelSeed != null
     val duelState by hubVm.duelState.collectAsState()
     var inModeMenu by rememberSaveable(duelSeed) { mutableStateOf(duelSeed == null) }
+    LaunchedEffect(resumeMode, duelSeed) {
+        if (duelSeed == null && resumeMode != null) {
+            Game2048Mode.entries.firstOrNull { it.name == resumeMode }?.let {
+                vm.selectMode(it)
+                inModeMenu = false
+            }
+        }
+    }
+    RecordSoloJourney(hubVm, HubGame.GAME_2048, state.mode.name, duelSeed == null && !inModeMenu, state.bestScore)
     var lastAttackSeq by rememberSaveable(duelSeed) { mutableStateOf(duelState.incomingAttackSeq) }
     LaunchedEffect(duelSeed) {
         if (duelSeed != null) { inModeMenu = false; vm.startDuel(duelSeed) }
@@ -881,7 +901,7 @@ fun Game2048Host(
             classicMode = StudioModeCardSpec(
                 title = tr("Классика 4×4", "Classic 4×4"),
                 badge = tr("КЛАССИКА", "CLASSIC"),
-                subtitle = tr("Сливай одинаковые степени двойки (2+2→4…2048).", "Merge matching powers of two (2+2→4…2048)."),
+                subtitle = tr("Сложи 2048. Полное поле без соседних пар — тупик.", "Make 2048. A full board with no adjacent pairs ends the run."),
                 statusText = if (state.classicBestScore > 0) tr("Рекорд: ${state.classicBestScore} • Текущий: ${state.classicCurrentScore}", "Best: ${state.classicBestScore} • Now: ${state.classicCurrentScore}") else tr("Классическая цель 2048", "Classic 2048 target"),
                 icon = ChillIconType.NUMBERS,
                 isChallenge = false,
@@ -942,7 +962,7 @@ fun Game2048Host(
 
             val g2Boosters = listOf(
                 StudioBoosterSpec(
-                    icon = ChillIconType.HAMMER,
+                    icon = BoosterIcon.NUMBER_REMOVE,
                     title = tr("Убрать плитку", "Remove tile"),
                     count = state.removeCount,
                     price = StarEconomy.TACTICAL,
@@ -950,7 +970,7 @@ fun Game2048Host(
                     onClick = { vm.onBoosterClicked(Game2048Booster.REMOVE_TILE, hubVm) }
                 ),
                 StudioBoosterSpec(
-                    icon = ChillIconType.DOUBLE_UP,
+                    icon = BoosterIcon.NUMBER_UP,
                     title = if (state.mode == Game2048Mode.FIBONACCI) tr("Следующее число", "Next number") else tr("Число ×2", "Double tile"),
                     count = state.doubleCount,
                     price = StarEconomy.POWER,
@@ -958,7 +978,7 @@ fun Game2048Host(
                     onClick = { vm.onBoosterClicked(Game2048Booster.DOUBLE_TILE, hubVm) }
                 ),
                 StudioBoosterSpec(
-                    icon = ChillIconType.BROOM,
+                    icon = BoosterIcon.NUMBER_SWEEP,
                     title = if (state.mode == Game2048Mode.FIBONACCI) tr("Убрать 1 и 2", "Clear 1 & 2") else tr("Убрать 2 и 4", "Clear 2 & 4"),
                     count = state.sweepCount,
                     price = StarEconomy.CONTROL,
@@ -966,12 +986,14 @@ fun Game2048Host(
                     onClick = { vm.onBoosterClicked(Game2048Booster.SWEEP_SMALL, hubVm) }
                 )
             )
+            val tightGrid = !isDuel && state.mode == Game2048Mode.CLASSIC && !state.isGameOver &&
+                state.grid.count { it == 0 } <= 1
             val g2StatusText = when (state.activeBooster) {
                 Game2048Booster.REMOVE_TILE -> tr("🔨 Коснись плитки — уберу её", "🔨 Tap a tile and I’ll clear it")
                 Game2048Booster.DOUBLE_TILE -> if (state.mode == Game2048Mode.FIBONACCI) tr("⬆️ Коснись плитки — шаг вперёд", "⬆️ Tap a tile for the next number") else tr("⬆️ Коснись плитки — удвоим!", "⬆️ Tap a tile to double its value")
-                else -> state.statusBanner ?: if (state.mode == Game2048Mode.FIBONACCI) tr("Сложи соседей 1+2→3, 2+3→5", "Pair neighbors 1+2→3, 2+3→5") else tr("Смахни плитки — пары сложатся", "Swipe to merge matching tiles")
+                else -> state.statusBanner ?: if (state.mode == Game2048Mode.FIBONACCI) tr("Сложи соседей 1+2→3, 2+3→5", "Pair neighbors 1+2→3, 2+3→5") else if (tightGrid) tr("Ищи равные пары", "Look for equal pairs") else tr("Смахни плитки — пары сложатся", "Swipe to merge matching tiles")
             }
-            val g2StatusAccent = state.activeBooster != null || state.statusBanner != null
+            val g2StatusAccent = tightGrid || state.activeBooster != null || state.statusBanner != null
 
             if (isLandscapeSplit) {
                 Row(
@@ -1293,13 +1315,10 @@ private fun Board2048(
     var frameTimeNanos by remember { mutableLongStateOf(System.nanoTime()) }
     LaunchedEffect(state.animStartNanos) {
         if (state.animStartNanos == 0L) return@LaunchedEffect
-        val endNanos = state.animStartNanos + 305_000_000L
+        val endNanos = state.animStartNanos + GameAnimation.nanos(305)
         while (true) {
             signalMotion()
-            val now = withFrameNanos { vsync ->
-                frameTimeNanos = vsync
-                vsync
-            }
+            val now = withFrameNanos { System.nanoTime().also { frameTimeNanos = it } }
             if (now >= endNanos) break
         }
     }
@@ -1385,8 +1404,8 @@ private fun Board2048(
         }
 
         val elapsedNs = if (state.animStartNanos > 0L) (frameTimeNanos - state.animStartNanos).coerceAtLeast(0L) else 1_000_000_000L
-        val slideDurNs = 140_000_000f
-        val popDurNs = 165_000_000f
+        val slideDurNs = GameAnimation.nanos(140).toFloat()
+        val popDurNs = GameAnimation.nanos(165).toFloat()
         val inSlidePhase = state.moveAnims.isNotEmpty() && elapsedNs < slideDurNs.toLong()
         val inPopPhase = state.popAnims.isNotEmpty() && elapsedNs < (slideDurNs + popDurNs).toLong()
 
@@ -1472,7 +1491,7 @@ private fun Board2048(
     }
 }
 
-private fun DrawScope.draw2048Tile(
+internal fun DrawScope.draw2048Tile(
     x: Float,
     y: Float,
     size: Float,

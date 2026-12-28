@@ -1,20 +1,24 @@
 package com.chill.box.city
 
 data class Plan(val id: Int, val ru: String, val en: String, val cost: Int, val base: Int, val hint: String, val tip: String)
+internal const val LAST_TOWN_PLAN = 57
+internal const val WASTE_PLANT = 57
+internal fun isTownLandmark(id: Int): Boolean = id in 48..54 || id in collectibleIds
+
 val catalog = listOf(
     Plan(1, "Брусчатка", "Cobblestone", 15, 1, "Базовая связка клеток с Ратушей", "Connect roads to City Hall"),
     Plan(2, "Асфальтовая дорога", "Asphalt road", 35, 2, "Ускоряет логистику промзоны (+5% соседним цехам)", "+5% to nearby factories"),
     Plan(3, "Бульвар с фонарями", "Boulevard", 75, 4, "Дорога + озеленение (+10% соседнему жилью и кафе)", "+10% to homes and cafés"),
     Plan(4, "Автобусная остановка", "Bus stop", 110, 8, "Подключает к сети дома в радиусе 2 клеток", "Connect homes within 2 tiles"),
-    Plan(5, "Трамвайное депо", "Tram depot", 260, 20, "+15% к ЭЭ всех торговых точек в радиусе 3 клеток", "+15% to shops within 3 tiles"),
-    Plan(6, "Ж/д станция", "Train station", 480, 38, "+20% всем заводам в радиусе 3 клеток", "+20% to industry within 3 tiles"),
-    Plan(7, "Логистический хаб", "Logistics hub", 780, 62, "+5% к выпуску города один раз", "+5% city output, once"),
-    Plan(8, "Речной порт", "River port", 1150, 95, "+25% рынкам и пассажам в радиусе 4", "+25% to markets and arcades within 4 tiles"),
+    Plan(5, "Трамвайное депо", "Tram depot", 260, 20, "С дорогой: +15% торговым точкам в радиусе 3", "When connected: +15% to shops within 3 tiles"),
+    Plan(6, "Ж/д станция", "Train station", 480, 38, "С дорогой: +20% заводам в радиусе 3", "When connected: +20% to industry within 3 tiles"),
+    Plan(7, "Логистический хаб", "Logistics hub", 780, 62, "С дорогой: +5% к выпуску города один раз", "When connected: +5% city output, once"),
+    Plan(8, "Речной порт", "River port", 1150, 95, "С дорогой: +25% рынкам и пассажам в радиусе 4", "When connected: +25% to markets and arcades within 4 tiles"),
     Plan(9, "Водонапорная башня", "Water tower", 80, 6, "Вода в радиусе 2, +15% соседним домам и скверам", "+15% to homes and parks, water within 2 tiles"),
     Plan(10, "Подстанция", "Substation", 160, 12, "Питает до 4 зданий в радиусе 3 клеток (+15% к ЭЭ)", "Powers 4 buildings within 3 tiles (+15%)"),
     Plan(11, "Солнечная станция", "Solar farm", 320, 26, "Чистая энергия без штрафа экологии, питает 6 зданий", "Powers 6 buildings within 3 tiles"),
     Plan(12, "Ветрогенератор", "Wind turbine", 440, 35, "Питает 3 здания в радиусе 2, +20% у сквера или эко-квартала", "Powers 3 within 2 tiles, +20% near parks or eco homes"),
-    Plan(13, "Станция переработки", "Recycling center", 590, 46, "Гасит 50% экологического штрафа всех заводов в радиусе 3 кл.", "Halves pollution within 3 tiles"),
+    Plan(13, "Станция промочистки", "Industrial filtration station", 590, 46, "Вдвое снижает местный штраф от текстильных фабрик в радиусе 3 клеток. Отходы принимает завод.", "Halves local penalties from textile mills within 3 tiles. The waste plant processes garbage."),
     Plan(14, "Геотермальная станция", "Geothermal plant", 920, 74, "Питает 10 зданий в радиусе 4 клеток (+20% к ЭЭ)", "Powers 10 within 4 tiles (+20%)"),
     Plan(15, "Реактор «Чилл-Токамак»", "Chill Fusion reactor", 1650, 140, "Энергия на весь район (радиус 6 клеток, +25% к выпуску)", "Power within 6 tiles (+25%)"),
     Plan(16, "Тележка с мороженым", "Ice cream cart", 65, 6, "+30% рядом с парками, фонтанами и площадками", "+30% near a park, fountain or playground"),
@@ -56,4 +60,7 @@ val catalog = listOf(
     Plan(52, "Колесо обозрения", "Ferris wheel", 1280, 112, "+25% всей уличной торговле и паркам в радиусе 4 клеток", "+25% to vendors and parks within 4 tiles"),
     Plan(53, "Ботанический купол", "Biodome", 1750, 155, "Полностью снимает все экологические штрафы на всей карте", "Removes all pollution"),
     Plan(54, "Космодром «Чилл-Орбита»", "Chill Orbit spaceport", 2400, 220, "+10% глобально ко всему городу + +30% гигафабрикам", "+10% city output and +30% to gigafactories"),
+    Plan(55, "Аллея деревьев", "Tree-lined walk", 130, 5, "Снижает нагрузку на воздух. Эффект растёт с уровнем.", "Reduces air pollution. Higher levels help more."),
+    Plan(56, "Городская роща", "Urban grove", 480, 12, "Поглощает больше выбросов, чем аллея. Улучшения увеличивают эффект.", "Absorbs more emissions than a tree-lined walk. Upgrades improve it."),
+    Plan(57, "Мусороперерабатывающий завод", "Waste processing plant", 1200, 36, "Нужны дорога и энергия. Перерабатывает 18 / 40 / 75 единиц отходов в сутки.", "Needs road and power. Processes 18 / 40 / 75 units of waste per day."),
 )

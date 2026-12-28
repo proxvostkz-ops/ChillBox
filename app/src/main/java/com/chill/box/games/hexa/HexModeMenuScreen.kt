@@ -85,7 +85,7 @@ fun HexModeMenuScreen(
     } else if (state.infinityBestScore > 0) {
         tr("Лучший счёт: ${state.infinityBestScore} очк.", "Best score: ${state.infinityBestScore} pts")
     } else {
-        tr("Поле 7×8 • Все 10 цветов", "7×8 board • All 10 colors")
+        tr("Поле 7×8 • 5–7 цветов", "7×8 board • 5–7 colors")
     }
 
     TactileBackground {
@@ -231,7 +231,7 @@ fun HexModeMenuScreen(
                             ModeCard(
                                 icon = "♾️",
                                 title = tr("Бесконечность", "Infinity"),
-                                subtitle = tr("Поле 7×8 и все 10 цветов • Бустер каждые 5000", "7×8 board & all 10 colors • Booster every 5000"),
+                                subtitle = tr("Поле 7×8 и 5–7 цветов • Бустер каждые 5000", "7×8 board & 5–7 colors • Booster every 5000"),
                                 badgeText = infinityStatus,
                                 accentColor = palette.accentBlue,
                                 accentSoft = palette.accentBlueSoft,
@@ -305,7 +305,7 @@ fun HexModeMenuScreen(
                         ModeCard(
                             icon = "♾️",
                             title = tr("Бесконечность", "Infinity"),
-                            subtitle = tr("Поле 7×8 и все 10 цветов\nБустер за каждые 5000 очков", "7×8 board & all 10 colors\nFree booster every 5000 pts"),
+                            subtitle = tr("Поле 7×8 и 5–7 цветов\nБустер за каждые 5000 очков", "7×8 board & 5–7 colors\nFree booster every 5000 pts"),
                             badgeText = infinityStatus,
                             accentColor = palette.accentBlue,
                             accentSoft = palette.accentBlueSoft,

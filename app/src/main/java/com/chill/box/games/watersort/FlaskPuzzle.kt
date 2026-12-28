@@ -1,6 +1,8 @@
 package com.chill.box.games.watersort
 
 import com.chill.box.core.TileColor
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlin.random.Random
 
 internal data class FlaskPour(val from: Int, val to: Int, val amount: Int)
@@ -64,4 +66,82 @@ internal fun buildFlaskPuzzle(
         add(FlaskPour(spare, 1, 1))
     }
     return FlaskPuzzle(tubes, solution)
+}
+
+/** Finds a first move backed by a complete solution, within a bounded search. */
+internal fun safeFlaskRoute(tubes: List<List<TileColor>>, budget: Int = 85_000): List<FlaskPour>? {
+    val visited = HashSet<List<Int>>()
+    fun encode(tube: List<TileColor>): Int = tube.fold(0) { key, color -> (key shl 4) or (color.ordinal + 1) }
+    fun mono(tube: List<TileColor>): Boolean = tube.all { it == tube.first() }
+    var remaining = budget
+    val path = ArrayList<FlaskPour>()
+    fun search(board: List<List<TileColor>>): Boolean {
+        if (board.all { it.isEmpty() || (it.size == TUBE_CAPACITY && mono(it)) }) return true
+        if (remaining <= 0 || path.size >= 160) return false
+        if (!visited.add(board.map(::encode).sorted())) return false
+        remaining--
+        val choices = ArrayList<Pair<Int, FlaskPour>>()
+        for (source in board.indices) {
+            val from = board[source]
+            val color = from.lastOrNull() ?: continue
+            val plain = mono(from)
+            if (from.size == TUBE_CAPACITY && plain) continue
+            val run = from.asReversed().takeWhile { it == color }.size
+            for (target in board.indices) {
+                if (source == target) continue
+                val to = board[target]
+                if (to.size >= TUBE_CAPACITY || (to.isEmpty() && plain) || (to.isNotEmpty() && to.last() != color)) continue
+                val amount = minOf(run, TUBE_CAPACITY - to.size)
+                val priority = when {
+                    to.isEmpty() -> 0
+                    mono(to) && to.size + amount == TUBE_CAPACITY -> 3
+                    mono(to) -> 2
+                    else -> 1
+                }
+                choices.add(priority to FlaskPour(source, target, amount))
+            }
+        }
+        for ((_, move) in choices.sortedByDescending { it.first }) {
+            val next = board.toMutableList()
+            next[move.from] = board[move.from].dropLast(move.amount)
+            next[move.to] = board[move.to] + board[move.from].takeLast(move.amount)
+            path.add(move)
+            if (search(next)) return true
+            path.removeAt(path.lastIndex)
+            if (remaining <= 0) return false
+        }
+        return false
+    }
+    return if (search(tubes)) path else null
+}
+
+/** Redistributes only unfinished flasks, and returns a board backed by a solution. */
+internal suspend fun findSafeFlaskShuffle(
+    tubes: List<List<TileColor>>,
+    rng: Random = Random
+): List<List<TileColor>>? {
+    val unsolved = tubes.indices.filter { index ->
+        val tube = tubes[index]
+        tube.isNotEmpty() && (tube.size < TUBE_CAPACITY || tube.any { it != tube.first() })
+    }
+    if (unsolved.size < 2) return null
+    val colors = unsolved.flatMap(tubes::get)
+    val seen = hashSetOf(tubes)
+    val context = currentCoroutineContext()
+    repeat(16) {
+        context.ensureActive()
+        val pool = colors.shuffled(rng)
+        val candidate = tubes.toMutableList()
+        var offset = 0
+        for (index in unsolved) {
+            val end = offset + tubes[index].size
+            candidate[index] = pool.subList(offset, end)
+            offset = end
+        }
+        if (!seen.add(candidate)) return@repeat
+        // A completed board would bypass the normal victory check on the next pour.
+        val route = safeFlaskRoute(candidate, budget = 5_000)
+        if (!route.isNullOrEmpty()) return candidate
+    }
+    return null
 }

@@ -20,7 +20,8 @@ internal sealed interface DashboardMode {
         val level: Int,
         val total: Int,
         val complete: Boolean = false,
-        val milestone: Boolean = false
+        val milestone: Boolean = false,
+        val cleared: Int = if (complete) total else (level - 1).coerceAtLeast(0)
     ) : DashboardMode {
         override val fraction: Float get() = level.toFloat() / total
     }
@@ -51,7 +52,13 @@ internal fun campaignPosition(
         completedSavedBoard -> savedLevel.coerceIn(1, total) + (if (savedLevel < total) 1 else 0)
         else -> savedLevel
     }
-    return DashboardMode.Campaign(titleRu, titleEn, resumeLevel.coerceIn(1, total), total, complete)
+    val passed = when {
+        complete -> total
+        snapshot.inSkippedCleanup -> total - snapshot.skippedLevels.distinct().size
+        else -> resumeLevel - 1 - snapshot.skippedLevels.distinct().count { it in 1 until resumeLevel }
+    }
+    return DashboardMode.Campaign(titleRu, titleEn, resumeLevel.coerceIn(1, total), total, complete,
+        cleared = passed.coerceIn(0, total))
 }
 
 // Brix Dig has no last board. Show the next 200-level milestone as its scale.

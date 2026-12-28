@@ -1,5 +1,9 @@
 package com.chill.box.games.hexa
 
+import com.chill.box.core.StarEconomy
+
+import com.chill.box.core.GameAnimation
+
 import com.chill.box.core.CampaignDialogEvent
 import android.app.Application
 import com.chill.box.core.FoxMoves
@@ -54,7 +58,7 @@ class HexGameViewModel(app: Application) : AndroidViewModel(app) {
     private fun spendFromStarBank(cost: Int): Boolean {
         val hv = sharedHubVm
         if (hv != null) {
-            val ok = hv.trySpendStars(cost)
+            val ok = hv.trySpendStars(cost, if (duelRng == null) com.chill.box.core.HubGame.HEXA_SORT else null)
             if (ok) syncCoinsFromHub()
             return ok
         }
@@ -70,7 +74,7 @@ class HexGameViewModel(app: Application) : AndroidViewModel(app) {
         if (amount <= 0) return
         val hv = sharedHubVm
         if (hv != null) {
-            hv.addStars(amount)
+            hv.addStars(amount, if (duelRng == null) com.chill.box.core.HubGame.HEXA_SORT else null)
             syncCoinsFromHub()
         } else {
             val next = (hubSettingsPrefs.getInt("chillbox_stars", 500) + amount).coerceAtMost(999_999)
@@ -395,7 +399,7 @@ class HexGameViewModel(app: Application) : AndroidViewModel(app) {
                 savedScore / LevelRepository.INFINITY_BOOSTER_STEP
             )
 
-            currentConfig = LevelRepository.getLevel(0, HexGameMode.INFINITY)
+            currentConfig = LevelRepository.infinityConfig(savedScore)
             val parsedBoard = parseBoard(boardStr, currentConfig.cells.size) ?: return false
             val parsedTray = parseTray(trayStr)
             val hasEmptyOpen = parsedBoard.values.any { !it.isLocked && it.stack.isEmpty() }
@@ -435,14 +439,8 @@ class HexGameViewModel(app: Application) : AndroidViewModel(app) {
         val clamped = levelNumber.coerceIn(1, LevelRepository.TOTAL_LEVELS)
         currentConfig = LevelRepository.getLevel(clamped, HexGameMode.CLASSIC)
 
-        val board = currentConfig.cells.mapValues { (coord, threshold) ->
-            HexCell(coord = coord, stack = emptyList(), unlockThreshold = threshold)
-        }
-        val mutableBoard = board.toMutableMap()
-        val openCells = board.values.filter { !it.isLocked }.shuffled().take(currentConfig.starterStacksCount)
-        openCells.forEach { cell ->
-            mutableBoard[cell.coord] = cell.copy(stack = generateNonMatchingStarterStack(cell.coord, mutableBoard))
-        }
+        val rng = Random(71821 + clamped * 31)
+        val board = buildInitialBoard(currentConfig, rng)
 
         _uiState.update { state ->
             state.copy(
@@ -452,8 +450,8 @@ class HexGameViewModel(app: Application) : AndroidViewModel(app) {
                 score = 0,
                 classicTotalScore = if (resetRunTotal) 0 else state.classicTotalScore,
                 targetScore = currentConfig.targetScore,
-                board = mutableBoard,
-                tray = generateTray(),
+                board = board,
+                tray = generateTray(rng, if (clamped <= 25) board else emptyMap()),
                 traySpawnTimeNanos = System.nanoTime(),
                 flyingTiles = emptyList(),
                 clearingTiles = emptyList(),
@@ -496,7 +494,7 @@ class HexGameViewModel(app: Application) : AndroidViewModel(app) {
                 infinityLastMilestone = 0,
                 targetScore = Int.MAX_VALUE,
                 board = mutableBoard,
-                tray = generateTray(),
+                tray = generateTray(guideBoard = mutableBoard),
                 traySpawnTimeNanos = System.nanoTime(),
                 flyingTiles = emptyList(),
                 clearingTiles = emptyList(),
@@ -661,7 +659,7 @@ class HexGameViewModel(app: Application) : AndroidViewModel(app) {
             cur.copy(stackPulses = filtered + pulse)
         }
         viewModelScope.launch {
-            delay(270L)
+            delay(GameAnimation.millis(270))
             _uiState.update { cur ->
                 cur.copy(stackPulses = cur.stackPulses.filterNot { it.id == pulse.id })
             }
@@ -678,7 +676,7 @@ class HexGameViewModel(app: Application) : AndroidViewModel(app) {
             cur.copy(unlockPulses = cur.unlockPulses + pulse)
         }
         viewModelScope.launch {
-            delay(480L)
+            delay(GameAnimation.millis(480))
             _uiState.update { cur ->
                 cur.copy(unlockPulses = cur.unlockPulses.filterNot { it.id == pulse.id })
             }
@@ -711,6 +709,7 @@ class HexGameViewModel(app: Application) : AndroidViewModel(app) {
 
         reactionJob = viewModelScope.launch {
             val reactions = resolveBoardReactions(recentlyTouched = setOf(target))
+            if (duelRng == null) sharedHubVm?.recordMove(com.chill.box.core.HubGame.HEXA_SORT, reactions, reactions)
             refillTrayIfEmpty()
             checkEndConditions()
             val result = _uiState.value
@@ -735,7 +734,7 @@ class HexGameViewModel(app: Application) : AndroidViewModel(app) {
                     _uiState.update {
                         it.copy(
                             refreshCount = it.refreshCount - 1,
-                            tray = generateTray(),
+                            tray = nextTray(it),
                             traySpawnTimeNanos = System.nanoTime(),
                             activeBooster = null
                         )
@@ -746,7 +745,7 @@ class HexGameViewModel(app: Application) : AndroidViewModel(app) {
                     _uiState.update {
                         it.copy(
                             coins = currentStarBank(),
-                            tray = generateTray(),
+                            tray = nextTray(it),
                             traySpawnTimeNanos = System.nanoTime(),
                             activeBooster = null
                         )
@@ -1060,7 +1059,7 @@ class HexGameViewModel(app: Application) : AndroidViewModel(app) {
         if (count == 0) return
 
         val flightMs = 220L
-        val flightNanos = flightMs * 1_000_000L
+        val flightNanos = GameAnimation.nanos(flightMs)
         val stepDelayMs = 38L
 
         coroutineScope {
@@ -1103,7 +1102,7 @@ class HexGameViewModel(app: Application) : AndroidViewModel(app) {
                 sharedSound?.playTileTick(i + comboOffset, soundOn, hapticOn)
 
                 launch {
-                    delay(flightMs)
+                    delay(GameAnimation.millis(flightMs))
                     _uiState.update { cur ->
                         val targetCell = cur.board[to] ?: return@update cur
                         val b = cur.board.toMutableMap()
@@ -1119,12 +1118,12 @@ class HexGameViewModel(app: Application) : AndroidViewModel(app) {
                 }
 
                 if (i < count - 1) {
-                    delay(stepDelayMs)
+                    delay(GameAnimation.millis(stepDelayMs))
                 }
             }
         }
 
-        delay(16L)
+        delay(GameAnimation.millis(16))
     }
 
     private suspend fun animateClearTopRun(coord: HexCoord, comboChain: Int) {
@@ -1134,7 +1133,7 @@ class HexGameViewModel(app: Application) : AndroidViewModel(app) {
         if (count < 10) return
 
         val popDurationMs = 290L
-        val popDurationNanos = popDurationMs * 1_000_000L
+        val popDurationNanos = GameAnimation.nanos(popDurationMs)
 
         coroutineScope {
             repeat(count) { i ->
@@ -1169,7 +1168,8 @@ class HexGameViewModel(app: Application) : AndroidViewModel(app) {
                         coord = coord,
                         stackIndex = idx,
                         startTimeNanos = System.nanoTime(),
-                        durationNanos = popDurationNanos
+                        durationNanos = popDurationNanos,
+                        scoreLabel = clearScoreLabel(i + 1, count)
                     )
                     launchedEffect = effect
                     soundOn = isSoundOn()
@@ -1228,27 +1228,36 @@ class HexGameViewModel(app: Application) : AndroidViewModel(app) {
                 }
 
                 launch {
-                    delay(popDurationMs)
+                    delay(GameAnimation.millis(popDurationMs))
                     _uiState.update { cur ->
                         cur.copy(clearingTiles = cur.clearingTiles.filterNot { it.id == activeEffect.id })
                     }
                 }
 
                 if (i < count - 1) {
-                    delay(30L)
+                    delay(GameAnimation.millis(30))
                 }
             }
         }
 
         addToStarBank(count / 5)
         sharedSound?.playClearPop(isSoundOn(), isHapticOn())
-        delay(25L)
+        delay(GameAnimation.millis(25))
+    }
+
+    private fun nextTray(state: HexUiState, refill: Boolean = false): List<List<TileColor>> {
+        if (state.mode == HexGameMode.INFINITY) {
+            currentConfig = LevelRepository.infinityConfig(state.infinityScore)
+            return generateTray(guideBoard = state.board)
+        }
+        val guide = refill && duelRng == null && state.levelNumber <= 25
+        return generateTray(guideBoard = if (guide) state.board else emptyMap())
     }
 
     private fun refillTrayIfEmpty() {
         val st = _uiState.value
         if (st.tray.all { it == null }) {
-            _uiState.update { it.copy(tray = generateTray(), traySpawnTimeNanos = System.nanoTime()) }
+            _uiState.update { it.copy(tray = nextTray(it, refill = true), traySpawnTimeNanos = System.nanoTime()) }
         }
     }
 
@@ -1265,6 +1274,7 @@ class HexGameViewModel(app: Application) : AndroidViewModel(app) {
             if (wasSkipped) {
                 addToStarBank(if (st.levelNumber % 20 == 0) 36 else 18)
             }
+            sharedHubVm?.awardOnce("campaign_hex_" + st.levelNumber, StarEconomy.campaign(0, st.levelNumber), com.chill.box.core.HubGame.HEXA_SORT)
             val plan = campaignStore.onLevelCompleted(st.levelNumber)
             val nextUnlocked = (plan.nextLevel ?: (st.levelNumber + 1)).coerceIn(1, LevelRepository.TOTAL_LEVELS)
             val isMilestone = st.levelNumber % 20 == 0
@@ -1318,15 +1328,18 @@ class HexGameViewModel(app: Application) : AndroidViewModel(app) {
         return mutableBoard
     }
 
-    private fun generateTray(rng: Random = duelRng ?: Random): List<List<TileColor>> {
+    private fun generateTray(
+        rng: Random = duelRng ?: Random,
+        guideBoard: Map<HexCoord, HexCell> = emptyMap()
+    ): List<List<TileColor>> {
         val stacks = ArrayList<List<TileColor>>(3)
         var monochromeCount = 0
         val usedTopColors = HashSet<TileColor>()
 
         for (slot in 0 until 3) {
-            // Never deal more than 1 monochrome stack per tray, and ensure at least one 3+ color stack when available
+            // Never deal more than 1 monochrome stack per tray, and reserve forced complex stacks for Classic
             val allowMono = monochromeCount == 0 && slot != 2
-            val forceRich = slot == 2 && currentConfig.maxColorsPerStack >= 3 &&
+            val forceRich = currentConfig.number != 0 && slot == 2 && currentConfig.maxColorsPerStack >= 3 &&
                 stacks.none { it.distinct().size >= 3 }
             var candidate = generateRandomStack(
                 allowMonochrome = allowMono,
@@ -1350,6 +1363,17 @@ class HexGameViewModel(app: Application) : AndroidViewModel(app) {
             if (candidate.distinct().size == 1) monochromeCount++
             candidate.lastOrNull()?.let { usedTopColors.add(it) }
             stacks.add(candidate)
+        }
+        val reachableTops = guideBoard.values.filter { !it.isLocked && it.stack.isEmpty() }
+            .flatMap { cell -> cell.coord.neighbors().mapNotNull { guideBoard[it]?.topColor } }
+        if (reachableTops.isNotEmpty() && stacks.none { it.last() in reachableTops }) {
+            val useful = reachableTops.random(rng)
+            val last = stacks.last()
+            val formerTop = last.last()
+            // Swap colors throughout the stack to preserve its layer counts.
+            stacks[stacks.lastIndex] = last.map { color ->
+                when (color) { formerTop -> useful; useful -> formerTop; else -> color }
+            }
         }
         return stacks.shuffled(rng)
     }

@@ -65,24 +65,13 @@ fun StudioModeMenuScreen(
     val palette = LocalAppPalette.current
     var showSettings by rememberSaveable { mutableStateOf(false) }
     var showAbout by rememberSaveable { mutableStateOf(false) }
-    val isPremium = LocalPremium.current
     val duelSpec = onOpenDuel?.let { openDuel ->
         StudioModeCardSpec(
             title = tr("Сетевая игра", "Multiplayer"),
-            badge = if (isPremium) tr("WI-FI • ОНЛАЙН", "WI-FI • ONLINE") else "WI-FI / BT",
-            subtitle = if (isPremium) {
-                tr(
-                    "Игра вдвоём по Wi-Fi, Bluetooth или Онлайн через интернет.",
-                    "Play head-to-head via Wi-Fi, Bluetooth, or Online."
-                )
-            } else {
-                tr(
-                    "Игра на двоих по Wi-Fi или Bluetooth (Онлайн доступен в Premium).",
-                    "Play head-to-head over Wi-Fi or Bluetooth (Online in Premium)."
-                )
-            },
+            badge = "WI-FI / BT",
+            subtitle = tr("Игра вдвоём по Wi-Fi или Bluetooth.", "Play head-to-head over Wi-Fi or Bluetooth."),
             statusText = tr("Создать или найти комнату", "Create or join a room"),
-            icon = if (isPremium) ChillIconType.NETWORK_PLAY else ChillIconType.DUEL_VS,
+            icon = ChillIconType.DUEL_VS,
             isChallenge = false,
             isNetwork = true,
             onClick = openDuel

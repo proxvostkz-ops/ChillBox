@@ -40,7 +40,6 @@ internal fun AppPalette.townAccentInk() =
         verticalAlignment=Alignment.CenterVertically,content=content)
 }
 
-// The dock scrolls and can use the same single-line controls as the puzzles.
 @Composable internal fun DockAction(label:String,primary:Boolean=false,enabled:Boolean=true,click:()->Unit){
     val mod=Modifier.heightIn(min=44.dp)
     if(primary && enabled){
@@ -82,10 +81,10 @@ internal fun AppPalette.townAccentInk() =
     }
 }
 
-@Composable internal fun TownChoice(text:String,active:Boolean,click:()->Unit){
+@Composable internal fun TownChoice(text:String,active:Boolean,modifier:Modifier=Modifier,click:()->Unit){
     val p=LocalAppPalette.current
     Volumetric3DSurface(
-        modifier=Modifier.heightIn(min=42.dp).semantics{selected=active;role=Role.Tab},
+        modifier=modifier.heightIn(min=42.dp).semantics{selected=active;role=Role.Tab},
         faceTop=if(!active)p.surfaceTop else if(p.isHighContrast)p.accentSageSoft else brightenForCap(p.accentSageSoft,if(p.isDarkSurface).08f else .25f),
         faceBottom=if(active)p.accentSageSoft else p.surface,
         lipColor=if(active)p.accentSageLip else p.surfaceLip,

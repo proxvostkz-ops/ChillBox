@@ -1,5 +1,7 @@
 package com.chill.box.games.tetris
 
+import com.chill.box.core.GameAnimation
+
 import com.chill.box.core.StarEconomy
 
 import android.app.Application
@@ -73,6 +75,7 @@ import com.chill.box.core.FoxMoves
 import com.chill.box.core.GameFoxy
 import com.chill.box.core.HubGame
 import com.chill.box.core.HubSettingsViewModel
+import com.chill.box.core.RecordSoloJourney
 import com.chill.box.core.LocalAppPalette
 import com.chill.box.core.SharedAboutDialog
 import com.chill.box.core.studioComboBloomShader
@@ -85,6 +88,7 @@ import com.chill.box.core.VictoryConfettiOverlay
 import com.chill.box.core.StudioModeMenuScreen
 import com.chill.box.core.StudioModeCardSpec
 import androidx.compose.ui.graphics.Path
+import com.chill.box.core.BoosterIcon
 import com.chill.box.core.StudioBoosterSpec
 import com.chill.box.core.StudioBoosterDock
 import com.chill.box.core.ChillIconType
@@ -545,7 +549,7 @@ class TetrisViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         val useFree = cur.burnRowsCount > 0
-        if (!useFree && !hubVm.trySpendStars(StarEconomy.CONTROL)) {
+        if (!useFree && !hubVm.trySpendStars(StarEconomy.CONTROL, if (duelRng == null) HubGame.TETRIS else null)) {
             hubVm.playBlockedBump()
             showTempBanner(t("Подкопим? Нужно ${StarEconomy.CONTROL} ⭐", "Let’s save up! Need ${StarEconomy.CONTROL} ⭐"))
             return
@@ -570,7 +574,7 @@ class TetrisViewModel(app: Application) : AndroidViewModel(app) {
         }
         clearJob?.cancel()
         clearJob = viewModelScope.launch {
-            delay(225L)
+            delay(GameAnimation.millis(225))
             val stNow = _uiState.value
             val boardNow = stNow.board
             val collapsed = MutableList<TileColor?>(TETRIS_CELLS) { null }
@@ -587,7 +591,7 @@ class TetrisViewModel(app: Application) : AndroidViewModel(app) {
                 writeRow--
             }
             val digWon = stNow.mode == TetrisMode.DIG_GOLD && nextGold.isEmpty()
-            if (digWon) { hubVm.playVictoryChime(); hubVm.addStars(StarEconomy.TETRIS_DIG) }
+            if (digWon) { hubVm.playVictoryChime(); hubVm.awardOnce("campaign_brix_" + cur.digLevel, StarEconomy.campaign(StarEconomy.TETRIS_DIG, cur.digLevel), HubGame.TETRIS) }
             _uiState.update { it.copy(board = collapsed, goldCells = nextGold, isLevelCompleted = digWon, clearingRows = emptySet()) }
             saveSession()
             delay(1400L)
@@ -599,7 +603,7 @@ class TetrisViewModel(app: Application) : AndroidViewModel(app) {
         val cur = _uiState.value
         if (cur.isPaused || cur.isGameOver || cur.slowMoSecondsLeft > 0) return
         val useFree = cur.slowMoCount > 0
-        if (!useFree && !hubVm.trySpendStars(StarEconomy.UTILITY)) {
+        if (!useFree && !hubVm.trySpendStars(StarEconomy.UTILITY, if (duelRng == null) HubGame.TETRIS else null)) {
             hubVm.playBlockedBump()
             showTempBanner(t("Подкопим? Нужно ${StarEconomy.UTILITY} ⭐", "Let’s save up! Need ${StarEconomy.UTILITY} ⭐"))
             return
@@ -636,7 +640,7 @@ class TetrisViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         val useFree = cur.iBarCount > 0
-        if (!useFree && !hubVm.trySpendStars(StarEconomy.TACTICAL)) {
+        if (!useFree && !hubVm.trySpendStars(StarEconomy.TACTICAL, if (duelRng == null) HubGame.TETRIS else null)) {
             hubVm.playBlockedBump()
             showTempBanner(t("Подкопим? Нужно ${StarEconomy.TACTICAL} ⭐", "Let’s save up! Need ${StarEconomy.TACTICAL} ⭐"))
             return
@@ -799,6 +803,7 @@ class TetrisViewModel(app: Application) : AndroidViewModel(app) {
             (0 until TETRIS_COLS).all { c -> nextBoard[r * TETRIS_COLS + c] != null }
         }.toSet()
 
+        if (duelRng == null) hubVm.recordMove(HubGame.TETRIS, fullRows.size, fullRows.size, specials = if (fullRows.size >= 4) 1 else 0)
         if (fullRows.isEmpty()) {
             hubVm.playPlaceThud()
             spawnNextOrGameOver(nextBoard, clearedCount = 0, hubVm = hubVm)
@@ -809,7 +814,7 @@ class TetrisViewModel(app: Application) : AndroidViewModel(app) {
         if (fullRows.size >= 4) hubVm.playVictoryChime() else hubVm.playClearPop()
         val count = fullRows.size
         hubVm.foxPraise.offer(FoxMoves.rows(count))
-        hubVm.addStars(if (count >= 4) 12 else count * 2)
+        hubVm.addStars(if (count >= 4) 12 else count * 2, if (duelRng == null) HubGame.TETRIS else null)
         if (duelRng != null && count >= 2) hubVm.duelManager.sendAttack(if (count >= 4) 4 else count - 1)
         val lineBonus = when (count) {
             1 -> 100
@@ -841,7 +846,7 @@ class TetrisViewModel(app: Application) : AndroidViewModel(app) {
 
         clearJob?.cancel()
         clearJob = viewModelScope.launch {
-            delay(225L)
+            delay(GameAnimation.millis(225))
             val stBefore = _uiState.value
             val collapsed = MutableList<TileColor?>(TETRIS_CELLS) { null }
             val nextGold = HashSet<Int>()
@@ -859,7 +864,7 @@ class TetrisViewModel(app: Application) : AndroidViewModel(app) {
             val digWon = stBefore.mode == TetrisMode.DIG_GOLD && nextGold.isEmpty()
             if (digWon) {
                 hubVm.playVictoryChime()
-                hubVm.addStars(StarEconomy.TETRIS_DIG)
+                hubVm.awardOnce("campaign_brix_" + stBefore.digLevel, StarEconomy.campaign(StarEconomy.TETRIS_DIG, stBefore.digLevel), HubGame.TETRIS)
                 _uiState.update { st ->
                     st.copy(
                         board = collapsed,
@@ -1027,6 +1032,7 @@ fun TetrisGameHost(
     hubVm: HubSettingsViewModel,
     maxSupportedRefreshHz: Int,
     duelSeed: Long? = null,
+    resumeMode: String? = null,
     onOpenDuel: () -> Unit = {},
     onExitToHub: () -> Unit
 ) {
@@ -1040,6 +1046,15 @@ fun TetrisGameHost(
     val isDuel = duelSeed != null
     val duelState by hubVm.duelState.collectAsState()
     var inModeMenu by rememberSaveable(duelSeed) { mutableStateOf(duelSeed == null) }
+    LaunchedEffect(resumeMode, duelSeed) {
+        if (duelSeed == null && resumeMode != null) {
+            TetrisMode.entries.firstOrNull { it.name == resumeMode }?.let {
+                vm.selectMode(it)
+                inModeMenu = false
+            }
+        }
+    }
+    RecordSoloJourney(hubVm, HubGame.TETRIS, state.mode.name, duelSeed == null && !inModeMenu, state.bestScore.takeIf { state.mode == TetrisMode.CLASSIC })
     var lastAttackSeq by rememberSaveable(duelSeed) { mutableStateOf(duelState.incomingAttackSeq) }
     LaunchedEffect(duelSeed) {
         if (duelSeed != null) { inModeMenu = false; vm.startDuel(duelSeed) }
@@ -1071,7 +1086,7 @@ fun TetrisGameHost(
             classicMode = StudioModeCardSpec(
                 title = tr("Классика 10×20", "Classic 10×20"),
                 badge = tr("КЛАССИКА", "CLASSIC"),
-                subtitle = tr("Бесконечный стакан 10×20, призрак, запас и комбо на рекорд.", "Endless 10×20 well with ghost preview, Hold, and combos."),
+                subtitle = tr("Сжигай ряды, оставляя место для новой фигуры наверху.", "Clear rows and keep the top open for the next piece."),
                 statusText = if (state.classicBestScore > 0) tr("Рекорд: ${state.classicBestScore} • Текущий: ${state.classicCurrentScore}", "Best: ${state.classicBestScore} • Now: ${state.classicCurrentScore}") else tr("Классическая аркада", "Classic arcade"),
                 icon = ChillIconType.TETRIS_BRICK,
                 isChallenge = false,
@@ -1083,7 +1098,7 @@ fun TetrisGameHost(
             ),
             challengeMode = StudioModeCardSpec(
                 title = tr("Раскопки", "Gold Dig"),
-                badge = tr("УРОВНИ +${StarEconomy.TETRIS_DIG} ⭐", "LEVELS +${StarEconomy.TETRIS_DIG} ⭐"),
+                badge = tr("УРОВНИ от ${StarEconomy.TETRIS_DIG} ⭐", "LEVELS ${StarEconomy.TETRIS_DIG}+ ⭐"),
                 subtitle = tr("Пробейся через «сыр» внизу стакана и сожги все золотые блоки на дне!", "Dig through the cheese rows and clear all golden blocks at the bottom!"),
                 statusText = tr("Уровень ${state.menuDigLevel}", "Level ${state.menuDigLevel}"),
                 icon = ChillIconType.GEM,
@@ -1161,20 +1176,17 @@ fun TetrisGameHost(
     LaunchedEffect(state.active.x, state.active.y, state.pieceSpawnId, state.isClearing, state.lockFlashNanos, state.dropTrail, state.lastClearPopupNanos) {
         var lastNs = System.nanoTime()
         val fxEndNs = maxOf(
-            if (state.lastClearPopupNanos > 0L) state.lastClearPopupNanos + 620_000_000L else 0L,
-            state.lockFlashNanos + 220_000_000L,
-            (state.dropTrail?.startTimeNanos ?: 0L) + 240_000_000L
+            if (state.lastClearPopupNanos > 0L) state.lastClearPopupNanos + GameAnimation.nanos(620) else 0L,
+            state.lockFlashNanos + GameAnimation.nanos(220),
+            (state.dropTrail?.startTimeNanos ?: 0L) + GameAnimation.nanos(240)
         )
         while (true) {
             signalMotion()
-            val now = withFrameNanos { vsync ->
-                frameTimeNanos = vsync
-                vsync
-            }
-            val dtSec = ((now - lastNs) / 1_000_000_000f).coerceIn(0.001f, 0.05f)
+            val now = withFrameNanos { System.nanoTime().also { frameTimeNanos = it } }
+            val elapsed = now - lastNs
             lastNs = now
-            val smoothX = 1f - kotlin.math.exp((-32.0 * dtSec)).toFloat()
-            val smoothY = 1f - kotlin.math.exp((-26.0 * dtSec)).toFloat()
+            val smoothX = GameAnimation.blend(elapsed, 32.0)
+            val smoothY = GameAnimation.blend(elapsed, 26.0)
 
             val targetX = latestState.active.x.toFloat()
             val targetY = latestState.active.y.toFloat()
@@ -1295,20 +1307,20 @@ fun TetrisGameHost(
                 val boardH = cell * TETRIS_ROWS
                 val left = (size.width - boardW) / 2f
                 val recoilY = state.dropTrail?.let { tr ->
-                    val p = ((frameTimeNanos - tr.startTimeNanos) / 210_000_000f).coerceIn(0f, 1f)
+                    val p = ((frameTimeNanos - tr.startTimeNanos) / GameAnimation.nanos(210).toFloat()).coerceIn(0f, 1f)
                     if (p < 1f) ChillMotion.dampedBounce(p, frequency = 1.6, decay = 5.5) * 4.5f * this.density else 0f
                 } ?: 0f
                 val top = (size.height - boardH) / 2f + recoilY
                 val gap = (cell * 0.08f).coerceIn(1.5f, 3.8f)
                 val wellCorner = if (palette.isRetro) CornerRadius(2f, 2f) else CornerRadius(cell * 0.22f, cell * 0.22f)
                 val clearProgress = if (state.isClearing) {
-                    ((frameTimeNanos - state.clearStartNanos) / 220_000_000f).coerceIn(0f, 1f)
+                    ((frameTimeNanos - state.clearStartNanos) / GameAnimation.nanos(220).toFloat()).coerceIn(0f, 1f)
                 } else {
                     0f
                 }
 
                 val flashing = state.lockedCells.isNotEmpty() &&
-                    frameTimeNanos - state.lockFlashNanos < 135_000_000L
+                    frameTimeNanos - state.lockFlashNanos < GameAnimation.nanos(135)
                 // Translate the recorded grid as a unit during impact recoil.
                 translate(0f, recoilY) {
                     cachedBoard(gridLayer, alternate = flashing) {
@@ -1424,7 +1436,7 @@ fun TetrisGameHost(
                     // Hard-drop speed streak trail
                     val trail = state.dropTrail
                     if (trail != null && palette.areEffectsEnabled) {
-                        val tp = ((frameTimeNanos - trail.startTimeNanos) / 220_000_000f).coerceIn(0f, 1f)
+                        val tp = ((frameTimeNanos - trail.startTimeNanos) / GameAnimation.nanos(220).toFloat()).coerceIn(0f, 1f)
                         if (tp < 1f) {
                             val tAlpha = (1f - tp) * (1f - tp) * 0.32f
                             val stCol = palette.tileStyle(trail.color).top
@@ -1470,7 +1482,7 @@ fun TetrisGameHost(
 
                 val popText = state.lastClearBonusText
                 if (palette.areEffectsEnabled && popText != null && state.lastClearPopupNanos > 0L) {
-                    val pt = ((frameTimeNanos - state.lastClearPopupNanos) / 600_000_000f).coerceIn(0f, 1f)
+                    val pt = ((frameTimeNanos - state.lastClearPopupNanos) / GameAnimation.nanos(600).toFloat()).coerceIn(0f, 1f)
                     if (pt < 1f) {
                         val py = (top + state.lastClearPopupRow * cell).coerceIn(top + cell * 2f, top + boardH - cell * 2f)
                         drawFloatingScorePopup(
@@ -1523,9 +1535,13 @@ fun TetrisGameHost(
             val layoutInfo = computeWindowLayout(maxWidth.value, maxHeight.value)
             val isTablet = layoutInfo.isTablet
 
+            val nearTop = !isDuel && state.mode == TetrisMode.CLASSIC && !state.isPaused &&
+                !state.isClearing && !state.isGameOver && state.slowMoSecondsLeft <= 0 &&
+                remember(state.board) { (0 until TETRIS_COLS * 4).any { state.board[it] != null } }
+            val heightHint = if (nearTop) tr("Мало места сверху", "Low headroom") else null
             val ttBoosters = listOf(
                 StudioBoosterSpec(
-                    icon = ChillIconType.LINE_ZAP,
+                    icon = BoosterIcon.BRIX_ROWS,
                     title = tr("Нижние ряды", "Clear bottom rows"),
                     count = state.burnRowsCount,
                     price = StarEconomy.CONTROL,
@@ -1533,7 +1549,7 @@ fun TetrisGameHost(
                     onClick = { vm.burnBottomRowsBooster(hubVm) }
                 ),
                 StudioBoosterSpec(
-                    icon = ChillIconType.SNOWFLAKE,
+                    icon = BoosterIcon.BRIX_SLOW,
                     title = tr("Медленное падение", "Slow fall"),
                     count = state.slowMoCount,
                     price = StarEconomy.UTILITY,
@@ -1543,7 +1559,7 @@ fun TetrisGameHost(
                     onClick = { vm.activateSlowMoBooster(hubVm) }
                 ),
                 StudioBoosterSpec(
-                    icon = ChillIconType.TETRIS_BRICK,
+                    icon = BoosterIcon.BRIX_I,
                     title = tr("Фигура I", "I-piece"),
                     count = state.iBarCount,
                     price = StarEconomy.TACTICAL,
@@ -1605,9 +1621,9 @@ fun TetrisGameHost(
                             )
 
                             if (!compactHeight) {
-                                if (state.statusBanner != null) {
+                                if (state.statusBanner != null || nearTop) {
                                     TabletStatusBox(
-                                        text = state.statusBanner ?: "",
+                                        text = state.statusBanner ?: heightHint.orEmpty(),
                                         accent = true,
                                         modifier = Modifier.height(66.dp)
                                     )
@@ -1786,14 +1802,14 @@ fun TetrisGameHost(
                         DuelOpponentHudBar(duel = duelState, goalHint = tr("2+ л. = атака!", "2+ L = attack!"), modifier = Modifier.widthIn(max = maxContentW).padding(bottom = 3.dp))
                     }
                     StudioStatusBannerSlot(
-                        text = state.statusBanner ?: if (state.isPaused) {
+                        text = state.statusBanner ?: heightHint ?: if (state.isPaused) {
                             tr("Пауза • Жми «Продолжить»", "Paused • Tap Resume to play")
                         } else if (state.slowMoSecondsLeft > 0) {
                             tr("❄️ Замедление: ${state.slowMoSecondsLeft}с", "❄️ Slow-Mo: ${state.slowMoSecondsLeft}s")
                         } else {
                             tr("Уровень ${state.level} • Линии: ${state.lines}", "Level ${state.level} • Lines: ${state.lines}")
                         },
-                        accent = state.statusBanner != null || state.isPaused || state.slowMoSecondsLeft > 0,
+                        accent = nearTop || state.statusBanner != null || state.isPaused || state.slowMoSecondsLeft > 0,
                         modifier = Modifier.widthIn(max = maxContentW)
                     )
 
@@ -1916,7 +1932,7 @@ fun TetrisGameHost(
                     textContentColor = palette.textPrimary,
                     shape = palette.shape(28.dp),
                     title = { MascotDialogTitle(pose = MascotPose.NEXT_LEVEL, title = tr("Уровень ${state.digLevel} позади!", "Level ${state.digLevel} cleared!"), subtitle = tr("Золото наше!", "We struck gold!"), mascotSize = 78.dp) },
-                    text = { Text(tr("Все золотые блоки у нас! Я пересчитал дважды. В копилку +${StarEconomy.TETRIS_DIG} ⭐.", "That’s every gold block! I counted twice. +${StarEconomy.TETRIS_DIG} ⭐ in the bank."), fontSize = 16.sp) },
+                    text = { Text(tr("Все золотые блоки у нас! Я пересчитал дважды. За первое прохождение +${StarEconomy.campaign(StarEconomy.TETRIS_DIG, state.digLevel)} ⭐.", "That’s every gold block! I counted twice. +${StarEconomy.campaign(StarEconomy.TETRIS_DIG, state.digLevel)} ⭐ on the first clear."), fontSize = 16.sp) },
                     confirmButton = {
                         TactilePrimaryButton(
                             text = tr("Уровень ${state.digLevel + 1}", "Level ${state.digLevel + 1}"),

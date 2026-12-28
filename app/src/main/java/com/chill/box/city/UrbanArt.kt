@@ -552,8 +552,220 @@ internal class UrbanArt(private val g:PlotSurface,private val night:Boolean=fals
             if(lv!=2)person(4,27,if(lv==3)metal else tile)
         }
     }
+    private fun greenPlot(id: Int, level: Int) {
+        plane(0x698b51, -41, -40, 41, 40, 0)
+        if (id == 55) {
+            plane(0xe0caaa,-43,-8,43,8,0)
+            for (side in -1..1 step 2) for (i in -1..1) {
+                val x = i*23 + side*15
+                val y = i*10 - side*7
+                tree(x,y,30 + level*6 + (i+1)*2, if(side>0) leaf else 0x77944d)
+            }
+            lamp(-28, 11)
+            l(0x9a694d,9,19,19,23,3f)
+            person(-7,10,metal)
+        } else {
+            plane(0x597e49,-33,-32,33,32,0)
+            for (i in 0 until 5 + level) {
+                val x = -42 + i*84/(4+level)
+                val y = if(i%2==0) -9 else 5
+                tree(x,y,38 + (i*9+level*7)%26, if(i%3==0)0x608942 else leaf)
+            }
+            for (i in -2..2) o(0x83a053,i*14,18-abs(i)*3,7,3)
+            l(0xc7b98c,-17,19,1,24,2f)
+            l(0xc7b98c,1,24,25,13,2f)
+        }
+    }
+
+    private fun wastePlant(level: Int) {
+        val roof = 0x437b6d
+        slab(0xa5a895,-34,-29,22,27,0,30+level*4)
+        slab(roof,-36,-31,24,29,30+level*4,5)
+        for (i in 0 until level + 1) {
+            val x = -23 + i*15
+            slab(0x467c85,x,-25,x+9,-14,35+level*4,6)
+            l(0xa9cfac,x+22,(x+15)/2-30,x+29,(x+22)/2-30,2f)
+        }
+        slab(0x3b5b60,21,-18,34,16,0,18)
+        for (i in 0..4) {
+            val y = -15+i*7
+            slab(if(i%2==0) 0xf0bf54 else 0x32474b,23,y,32,y+4,18,2)
+        }
+        for (i in 0 until level) slab(0x688c6d,-33+i*12,27,-25+i*12,37,0,6)
+        lamp(39,12)
+    }
+
+    // Coordinates share the city's isometric projection and day/night light model.
+    private fun collectible(id: Int, lv: Int) {
+        val gold = if (night) 0xffbd62 else 0xe8ab46
+        val pool = 0x40abb9
+        val glow = if (night) 0xffe29a else 0xcaf2eb
+        val hues = intArrayOf(0x41b6aa,0xe97565,0xf3c362,0x956bc1,0x508fd1)
+        block(ink, 38, 0, 5)
+        block(stone, 37, 5, 5)
+        block(if (id == 71) leaf else trim, 34, 10, 3)
+        fun deck(z: Int, w: Int, h: Int, tint: Int) {
+            block(tint,w,z,h)
+            block(ink,w+1,z+h,2)
+            block(trim,w+2,z+h+2,2)
+            for (side in listOf(-1,1)) for (i in 1..5) {
+                val x = w*i/3
+                val y = w-x/2-z
+                l(light(i+side+z),side*x,y-4,side*x,y-h+3,if (fine) 4f else 5f)
+                if (fine) l(glow,side*x-1,y-h+3,side*x-1,y-h+6)
+            }
+        }
+        fun jewel(x:Int,y:Int,r:Int,h:Int,c:Int) {
+            f(shade(c,.65),x-r,y,x,y+r/2,x+r,y,x,y-h)
+            f(c,x-r,y,x,y-h,x-r/3,y-h/3,x,y+r/2)
+            f(shade(c,1.28),x-r/3,y-h/3,x,y-h,x+r/2,y-h/3,x,y+r/2)
+            l(trim,x-r,y,x,y-h,1.5f)
+        }
+        when (id) {
+            64 -> {
+                for (floor in 0 until 2+lv) {
+                    val z = 16 + floor*28
+                    val w = 48-floor*4
+                    val c = hues[floor]
+                    f(shade(c,.65),-w,-z,-w/2,13-z,w/2,13-z,w,-z,w,-z-23,-w,-z-23)
+                    f(c,-w/2,13-z,w/2,13-z,w/2,-10-z,-w/2,-10-z)
+                    f(shade(c,1.2),-w,-z-23,-w/2,-36-z,w/2,-36-z,w,-z-23,w/2,-10-z,-w/2,-10-z)
+                    for (x in -2..2) l(light(x+floor),x*6,9-z,x*6,-6-z,3f)
+                    l(gold,-w/2,12-z,w/2,12-z,2f)
+                }
+                if (lv==3) jewel(0,-158,16,34,gold)
+            }
+            65 -> {
+                deck(13,28,24,metal)
+                for (i in 0 until lv) {
+                    val z=41+i*33
+                    val side=if (i%2==0) 1 else -1
+                    slab(hues[i],-24+side*10,-21,24+side*10,21,z,30)
+                    for (j in -1..1) {
+                        val x=side*10-21+12*j
+                        val y=(side*10+21+12*j)/2-z
+                        f(glass,x-5,y-6,x+5,y-1,x+5,y-23,x-5,y-28)
+                        l(glow,x-5,y-6,x+5,y-23,2f)
+                    }
+                    block(trim,27,z+30,3)
+                }
+                slab(leaf,-18,-15,18,15,41+lv*33,4)
+                if (lv==3) { tree(0,-140,35); tree(21,-132,22) }
+            }
+            66 -> {
+                deck(13,29,24,trim)
+                for (i in -1..1) {
+                    val x=i*31
+                    val h=if (i==0) 54+lv*21 else 27+lv*13
+                    val y= -39-h
+                    l(metal,x,-40,x,y,27f)
+                    l(hues[i+1],x,-40,x,y+12,23f)
+                    o(glow,x,y+12,11,5)
+                    o(ink,x,y,15,7);o(trim,x,y-2,13,5)
+                    l(trim,x-8,-45,x-8,y+9,2f)
+                    if(fine) for (j in 0..lv) o(glow,x+j*3-4,-49-j*8,2)
+                }
+                if(lv>1) { l(gold,-31,-110,0,-110,4f);l(gold,-31,-110,-31,-85,4f) }
+            }
+            67 -> {
+                val floors=3+lv*2
+                for(i in 0 until floors) {
+                    val z=13+i*18
+                    val w=if(i>5) 16 else 24
+                    block(hues[(i/2)%5],w,z,16)
+                    for (k in -2..2) {
+                        val x=k*12
+                        val y=w-kotlin.math.abs(x)/2-z
+                        l(light(i+k),x,y-3,x,y-13,8f)
+                    }
+                    block(ink,w,z+16,2)
+                    if(fine) l(trim,-2,w-z-14,-2,w-z-4,1.4f)
+                }
+                if(lv==3) { l(ink,0,-175,0,-206,3f);o(gold,0,-206,5) }
+            }
+            68 -> {
+                val y= -76-26*lv
+                deck(13,22,25,stone)
+                f(trim,-24,-35,0,-26,0,y,-9,y)
+                f(metal,24,-35,0,-26,0,y,9,y)
+                for(k in 1..lv) { o(ink,0,-45-k*19,17,6);o(gold,0,-48-k*19,17,5) }
+                for(k in 0..3) {
+                    val a=k*PI/2+.28
+                    fun x(r:Int)=(r*cos(a)).roundToInt()
+                    fun v(r:Int)=y+(r*sin(a)).roundToInt()
+                    val r=34+lv*6
+                    f(copper,0,y,x(r),v(r),x(r)-x(13)+v(15)-y,v(r)-v(13)+y-x(15))
+                    l(trim,0,y,x(r),v(r),2f)
+                    l(gold,x(r),v(r),x(r)-x(13)+v(15)-y,v(r)-v(13)+y-x(15),2f)
+                }
+                o(ink,0,y,10);o(gold,0,y,7)
+            }
+            69 -> {
+                deck(13,31,32,0xac684a)
+                for(side in listOf(-1,1)) for(k in 1..5) {
+                    val x=10*k
+                    l(trim,x*side,17-x/2,x*side,-11-x/2,5f)
+                }
+                for(i in 0 until lv) deck(49+26*i,20-i*3,22,glass)
+                val z=49+26*lv
+                o(copper,0,-z,26,25);o(0x60adac,-6,-z-6,15,14)
+                l(gold,0,-z-23,0,-z-44,3f)
+                f(gold,0,-z-44,23,-z-36,0,-z-29)
+            }
+            70 -> {
+                deck(13,30,22,0x89669b)
+                for(side in listOf(-1,1)) {
+                    jewel(40*side,-37,19,46+lv*14,0x578ccc)
+                    if(lv>1) jewel(23*side,-42,15,96,0x69c9ce)
+                }
+                jewel(0,-40,24,66+lv*24,0xb27fd7)
+                for (s in listOf(-1,1)) {
+                    l(glow,0,-25,16*s,-63,1.5f)
+                    l(glow,16*s,-63,0,-78,1.5f)
+                }
+                if(lv==3) jewel(0,-189,9,22,gold)
+            }
+            71 -> {
+                tree(-54,-7,48);tree(54,-7,48)
+                for (i in 0 until lv) {
+                    val r=49-i*13
+                    val y= -11-i*32
+                    o(metal,0,y,r,r/2);o(trim,0,y-5,r,r/2)
+                    o(pool,0,y-6,r-4,r/2-3)
+                    l(trim,0,y-6,0,y-39,9f)
+                    for (side in listOf(-1,1)) for (k in 0..11) {
+                        val t=k/12.0
+                        val x=(side*(r-7)*t).roundToInt()
+                        val z=(y-39+33*t*t).roundToInt()
+                        o(if(k%3==0) glow else hues[(i+side+2)%5],x,z,2)
+                    }
+                }
+                o(gold,0,-18-lv*32,7)
+            }
+        }
+        if (id != 71) {
+            for (i in 0..2) {
+                val y = 31 - i * 5
+                f(shade(stone,.82+i*.12),-13,y,0,y+6,13,y,0,y-6)
+                l(trim,-13,y,0,y+6,1.5f)
+            }
+            if (fine) for(side in listOf(-1,1)) {
+                for(k in 1..4) {
+                    val x = (17+4*k)*side
+                    o(leaf,x,23-2*k,4,4)
+                    o(shade(leaf,1.35),x-1,21-2*k,3,3)
+                    o(if(lv==3) gold else trim,x-1,20-2*k,1)
+                }
+            }
+        }
+        if (lv >= 2) lamp(-54,14)
+        if (lv == 3) lamp(54,14)
+        if (fine) person(14,36, tile)
+    }
+
     fun render(id:Int,lv:Int,links:Int=3){
         if(id in 1..3){road(id,links,lv);return}
+        if (id in 55..56) { greenPlot(id,lv); return }
         val garden=id in 25..28 || id in 41..43 || id==46 || id==12
         if(!garden){
             plane(0xb8b9ae,-44,-44,44,44,0)
@@ -574,6 +786,8 @@ internal class UrbanArt(private val g:PlotSurface,private val night:Boolean=fals
             4, in 9..12->infrastructure(id,lv)
             16,17,22->market(id,lv)
             in 41..43,46->park(id,lv)
+            in collectibleIds -> collectible(id,lv)
+            WASTE_PLANT->wastePlant(lv)
             15,48,49,51,52,53,54->landmark(id,lv)
             else->building(id,lv)
         }

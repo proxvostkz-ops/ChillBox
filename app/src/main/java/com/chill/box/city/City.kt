@@ -4,11 +4,15 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 const val DAY = 86_400_000L
-val sizes = listOf(8,10,12,14,16)
-val land = listOf(450,950,1600,2500)
+internal const val ACCRUAL_LIMIT = 3 * DAY
+const val MAX_TOWN_SIDE = 24
+val sizes = (8..MAX_TOWN_SIDE step 2).toList()
+val land = listOf(450,950,1600,2500,3500,4600,5800,7100)
 fun hall(n:Int) = (n/2-1)*(n+1)
+internal fun Lot.mapWarning(need: Need?): Need? = if (id in 1..3 && need == Need.ROAD) null else need
+
 data class Lot(val id:Int = 0, val lv:Int = 1, val paid:Int = 0) {
-    val plan get() = catalog.getOrNull(id-1)
+    val plan get() = townPlan(id)
     val total get() = (plan?.cost ?: 0) * when(lv){1->5;2->12;else->22}/5
     val upgrade get() = (plan?.cost ?: 0) * when(lv){1->7;2->10;else->0}/5
 }
@@ -19,7 +23,9 @@ data class Town(
     val at:Long = System.currentTimeMillis(),
     val elapsed:Long = 0L,
     val accrual:Long = 0L,
-    val album:Long = 0L
+    val album:Set<Int> = emptySet(),
+    val projects: Int = 0,
+    val pendingRefund: Long = 0L
 ) {
     // Only the immutable layout determines production, coverage and demand.
     // Normal data-class copies (build, swap, expand) get a fresh calculation.
@@ -30,23 +36,23 @@ data class Town(
         copy(funds=funds,at=at,elapsed=elapsed,accrual=accrual).also { it.metrics=metrics }
     fun settle(now:Long):Town {
         if(now<=at) return this
-        val dt=if(stats.daily<=0) 0L else minOf((DAY-elapsed).coerceAtLeast(0L),(now-at).coerceAtLeast(0L))
-        return accounting(at=now,elapsed=(elapsed+dt).coerceIn(0L,DAY),accrual=(accrual+stats.daily.toLong()*dt).coerceAtLeast(0L))
+        val dt=if(stats.daily<=0) 0L else minOf((ACCRUAL_LIMIT-elapsed).coerceAtLeast(0L),(now-at).coerceAtLeast(0L))
+        return accounting(at=now,elapsed=(elapsed+dt).coerceIn(0L,ACCRUAL_LIMIT),accrual=(accrual+stats.daily.toLong()*dt).coerceAtLeast(0L))
     }
     fun collect():Town {
         val amount=minOf((accrual/DAY).coerceIn(0L,999999L).toInt(),(999999-funds).coerceAtLeast(0))
         return if(amount<=0) this else accounting(funds=funds+amount,elapsed=0,accrual=(accrual-amount.toLong()*DAY).coerceAtLeast(0L))
     }
     fun change(i:Int,item:Lot)=copy(cells=cells.toMutableList().apply { set(i,item) },
-        album=if(item.id in 1..54) album or (1L shl item.id) else album)
+        album=if(isPlan(item.id)) album + item.id else album)
     fun swap(a:Int,b:Int):Town {
         require(a!=hall(n) && b!=hall(n) && cells[a].id!=0)
         return change(a,cells[b]).change(b,cells[a])
     }
     fun build(i:Int,id:Int):Trade {
         val old=cells[i]
-        require(id in 1..54 && (old.id==0 || old.id==id && old.lv<3))
-        require(id<48 || old.id!=0 || cells.none{it.id==id})
+        require(id in 1..LAST_TOWN_PLAN && (old.id==0 || old.id==id && old.lv<3))
+        require(!isTownLandmark(id) || old.id!=0 || cells.none{it.id==id})
         val item=if(old.id==0) Lot(id) else old.copy(lv=old.lv+1)
         val cost=item.total-old.total
         val stars=(cost-funds).coerceAtLeast(0)
@@ -71,21 +77,80 @@ data class Town(
     }
     fun remove(i:Int):Trade {
         val a=cells[i]
-        require(a.id in 1..54)
+        require(isPlan(a.id))
         return Trade(change(i,Lot()).copy(funds=(funds+(a.total-a.paid)*7/10).coerceAtMost(999999)),-(a.paid*7/10))
     }
     fun expand():Trade {
+        require(n in sizes && n < MAX_TOWN_SIDE)
         val cost=land[sizes.indexOf(n)]
         val next=MutableList((n+2)*(n+2)){Lot()}
         cells.forEachIndexed { i,v-> next[(i/n+1)*(n+2)+i%n+1]=v }
         return Trade(copy(n=n+2,cells=next,funds=(funds-cost).coerceAtLeast(0)),(cost-funds).coerceAtLeast(0))
     }
+    internal fun claimProject(project: TownProject): Town {
+        require(project.ready(this) && !project.claimed(this) && funds <= 999_999 - project.reward)
+        return copy(funds = funds + project.reward, projects = projects or project.bit)
+    }
+
     fun starter(park:Int=44):Town {
         require(cells.count{it.id>0}==1 && n==8 && funds>=300)
         return listOf(35 to 1,36 to 1,37 to 1,43 to 25,45 to 16,park to 42).fold(this){t,(i,id)->t.build(i,id).town}
     }
 }
 data class Trade(val town:Town,val spend:Int=0)
+
+internal const val STAR_WALLET_LIMIT = 999_999
+internal data class TownPayment(val town: Town, val stars: Int)
+internal enum class TownCommit { SAVED, ACCESS, CONFLICT, STARS, STORAGE }
+
+// A refund remains collectible if there is no room in the shared wallet.
+internal fun townPayment(trade: Trade, stars: Int): TownPayment? {
+    val next = stars.toLong() - trade.spend
+    if (next < 0) return null
+    val overflow = (next - STAR_WALLET_LIMIT).coerceAtLeast(0L)
+    return TownPayment(
+        if (overflow == 0L) trade.town else trade.town.copy(
+            pendingRefund = Math.addExact(trade.town.pendingRefund, overflow)
+        ), next.coerceAtMost(STAR_WALLET_LIMIT.toLong()).toInt()
+    )
+}
+
+internal fun collectTownRefund(town: Town, stars: Int): Trade {
+    val amount = minOf(town.pendingRefund, (STAR_WALLET_LIMIT - stars).coerceAtLeast(0).toLong()).toInt()
+    return Trade(town.copy(pendingRefund = town.pendingRefund - amount), -amount)
+}
+
+internal enum class TownProject(val reward: Int, val ru: String, val en: String, val goalRu: String, val goalEn: String) {
+    FIRST_BLOCK(150, "Первый квартал", "First Block",
+        "Подключи дом к Ратуше и запусти торговую точку.", "Connect a home to City Hall and open a shop."),
+    NEIGHBORS(200, "Добрые соседи", "Good Neighbors",
+        "Посели хотя бы 12 жителей и построй сквер.", "Welcome at least 12 residents and build a park."),
+    COMMERCE(250, "Оживлённая улица", "Busy Street",
+        "Получи бонус соседства у двух торговых точек.", "Give two shops a neighborhood bonus.");
+
+    val bit: Int get() = 1 shl ordinal
+    fun claimed(town: Town): Boolean = town.projects and bit != 0
+    fun ready(town: Town): Boolean {
+        val stats = town.stats
+        return when (this) {
+            FIRST_BLOCK -> stats.connections.any { it in stats.production && residents(town.cells[it].id) > 0 } &&
+                stats.production.keys.any { town.cells[it].id in 16..24 }
+            NEIGHBORS -> stats.population >= 12 && stats.production.keys.any { town.cells[it].id == 42 }
+            COMMERCE -> stats.bonus.count { (i, bonus) -> town.cells[i].id in 16..24 && bonus > 0 } >= 2
+        }
+    }
+}
+
+internal data class TownImpact(val stopped: List<Int>, val reduced: List<Int>)
+internal fun townImpact(before: Town, after: Town): TownImpact {
+    if (before.n != after.n) return TownImpact(emptyList(), emptyList())
+    val retained = before.cells.indices.filter { i -> before.cells[i].id == after.cells[i].id && i in before.stats.production }
+    return TownImpact(
+        retained.filter { it !in after.stats.production },
+        retained.filter { i -> i in after.stats.production &&
+            after.stats.production.getValue(i) + 0.0001 < before.stats.production.getValue(i) },
+    )
+}
 enum class Need(val ru:String,val en:String) {
     ROAD("Нужна дорога к Ратуше","Connect to City Hall"),
     WATER("Нужна водонапорная башня","Needs a water tower"),
@@ -95,12 +160,12 @@ enum class Need(val ru:String,val en:String) {
 }
 data class Stats(val built:Int,val active:Int,val linked:Int,val population:Int,val output:Double,
     val rating:Int,val daily:Int,val needs:Map<Int,Need>,val bonus:Map<Int,Int>,val positive:Int,val types:Int,
-    val connections:Set<Int>,val loads:Map<Int,Int>,val production:Map<Int,Double>)
+    val connections:Set<Int>,val loads:Map<Int,Int>,val production:Map<Int,Double>,val powerSource:Map<Int,Int> = emptyMap(),val ecology:TownEcology = TownEcology())
 
 fun evaluate(t:Town):Stats {
     val n=t.n
     val v=t.cells
-    val all=v.indices.filter{v[it].id in 1..54}
+    val all=v.indices.filter{v[it].id in 1..LAST_TOWN_PLAN}
     val buildings=all.filter{v[it].id>=4}
     fun dist(a:Int,b:Int)=abs(a/n-b/n)+abs(a%n-b%n)
     val roads=mutableSetOf(hall(n))
@@ -124,7 +189,7 @@ fun evaluate(t:Town):Stats {
     for(i in buildings){
         val id=v[i].id
         when {
-            (id in 23..24 || id in 29..30 || id==32 || id in 35..39) && i !in linked -> needs[i]=Need.ROAD
+            (id in 23..24 || id in 29..30 || id==32 || id in 35..39 || id==WASTE_PLANT) && i !in linked -> needs[i]=Need.ROAD
             id==30 && buildings.none{v[it].id==9 && dist(i,it)<=2}->needs[i]=Need.WATER
             id==32 && buildings.none{v[it].id==42 && dist(i,it)==1}->needs[i]=Need.PARK
             id==39 && linked.none{v[it].id in 6..7}->needs[i]=Need.HUB
@@ -132,26 +197,33 @@ fun evaluate(t:Town):Stats {
     }
     // Assign capacity to required consumers first, re-routing overlapping suppliers when needed.
     val sources=buildings.filter{v[it].id in supply}
+    fun sourceBonus(id: Int) = when (id) { 15 -> 25; 14 -> 20; 10 -> 15; else -> 0 }
+    val routes = buildings.associateWith { i -> sources.filter { j -> dist(i,j) <= supply.getValue(v[j].id).radius }
+        .sortedWith(compareByDescending<Int> { sourceBonus(v[it].id) }.thenBy { dist(i,it) }.thenBy { it }) }
     val loads=sources.associateWith{mutableListOf<Int>()}
     val power=mutableMapOf<Int,Int>()
     val visited=IntArray(v.size)
     fun assign(i:Int,token:Int):Boolean {
-        for(j in sources){
-            val (r,cap)=supply.getValue(v[j].id)
-            if(visited[j]==token || dist(i,j)>r) continue
-            visited[j]=token
-            val load=loads.getValue(j)
-            if(load.size<cap) load.add(i) else {
-                val k=load.indexOfFirst{assign(it,token)}
-                if(k<0) continue
-                load[k]=i
-            }
-            power[i]=v[j].id
+        for (j in routes.getValue(i)) {
+            if (visited[j] == token || loads.getValue(j).size >= supply.getValue(v[j].id).capacity) continue
+            visited[j] = token
+            loads.getValue(j).add(i)
+            power[i] = j
+            return true
+        }
+        for (j in routes.getValue(i)) {
+            if (visited[j] == token) continue
+            visited[j] = token
+            val load = loads.getValue(j)
+            val replaced = load.indexOfFirst { assign(it, token) }
+            if (replaced < 0) continue
+            load[replaced] = i
+            power[i] = j
             return true
         }
         return false
     }
-    for(i in buildings) if(i !in needs && (v[i].id in 36..38 || (v[i].id==24 || v[i].id==32)) && !assign(i,i+1)) needs[i]=Need.POWER
+    for(i in buildings) if(i !in needs && (v[i].id in 36..38 || v[i].id==24 || v[i].id==32 || v[i].id==WASTE_PLANT) && !assign(i,i+1)) needs[i]=Need.POWER
     for(i in buildings) if(v[i].id==39 && i !in needs) assign(i,i+1)
     for(i in buildings) if(i !in needs && v[i].id !in supply && i !in power && v[i].id!=39) assign(i,i+1)
     val live=all.filter{it !in needs}
@@ -165,7 +237,7 @@ fun evaluate(t:Town):Stats {
     for(i in working) if(v[i].id==42) noisy.firstOrNull{dist(i,it)==1}?.let{noisy.remove(it)}
     val bonuses=mutableMapOf<Int,Int>()
     val production=mutableMapOf<Int,Double>()
-    val modifier=1+(if(49 in ids)0.05 else 0.0)+(if(54 in ids)0.1 else 0.0)+(if(7 in ids)0.05 else 0.0)
+    val modifier=1+(if(49 in ids)0.05 else 0.0)+(if(54 in ids)0.1 else 0.0)+(if(linked.any { v[it].id == 7 })0.05 else 0.0)
     var output=0.0
     for(i in live){
         val a=v[i]
@@ -175,7 +247,7 @@ fun evaluate(t:Town):Stats {
         near[2]=if(i>=n)active[i-n] else 0
         near[3]=if(i+n<v.size)active[i+n] else 0
         fun next(vararg types:Int)=types.any{it in near}
-        fun range(kind:Int,r:Int)=positions[kind]?.any{it!=i && dist(i,it)<=r}==true
+        fun range(kind:Int,r:Int)=positions[kind]?.any{it!=i && dist(i,it)<=r && (kind !in 5..8 || it in linked)}==true
         val house=id in 25..32
         val shop=id in 16..24
         val home=near.any{it in 25..32}
@@ -201,12 +273,12 @@ fun evaluate(t:Town):Stats {
             33->if(next(22,21))20 else 0
             34->if(street||next(9))20 else 0
             35->if(next(19,22))25 else 0
-            37->if(next(6))20 else 0
+            37->if(positions[6]?.any { it in linked && dist(i,it)==1 } == true)20 else 0
             38->if(next(47,7))25 else 0
             39->(if(i in power)30 else 0)+(if(54 in ids)30 else 0)
             else->0
         }
-        if(id!=39) b+=when(power[i]){10->15;14->20;15->25;else->0}
+        if(id!=39) b+=sourceBonus(power[i]?.let { v[it].id } ?: 0)
         if(id in 33..40 && next(2)) b+=5
         if((house||id==20)&&next(3)) b+=10
         if(shop && range(5,3)) b+=15
@@ -244,7 +316,20 @@ fun evaluate(t:Town):Stats {
     val score=25.0*linked.size/total+20.0*count/total+20*balance+
         20*minOf(1.0,pos/(0.6*count.coerceAtLeast(1)))+15*minOf(1.0,types/12.0)
     val rating=if(count==0)0 else minOf(50+count,score.roundToInt(),if(score<99.99999)99 else 100)
-    val daily=if(count==0)0 else 5+(115*rating/100.0*minOf(output/2500,1.0)).toInt()
-    return Stats(buildings.size,count,linked.size,working.sumOf{residents(v[it].id)},
-        output,rating,daily,needs,bonuses,pos,types,linked,loads.mapValues{it.value.size},production)
+    val outputFactor = if (output <= 2500.0) output / 2500.0 else 1.0 + 0.5 * (1.0 - 2500.0 / output)
+    val upgradeIncome = working.sumOf { v[it].lv - 1 }
+    val population = working.sumOf { residents(v[it].id) }
+    val ecology = townEcology(working.map(v::get), population)
+    val ecoPercent = when {
+        ecology.score >= 90 -> 110
+        ecology.score >= 75 -> 105
+        ecology.score >= 50 || count < 12 -> 100
+        ecology.score >= 30 -> 95
+        else -> 90
+    }
+    val baseIncome = 12 + minOf(count, 100) + 115 * rating / 100.0 * outputFactor
+    val daily = if (count == 0) 0 else (baseIncome * ecoPercent / 100).toInt() + upgradeIncome
+    return Stats(buildings.size,count,linked.size,population,
+        output,rating,daily,needs,bonuses,pos,types,linked,loads.mapValues{it.value.size},production,power,
+        ecology)
 }

@@ -13,6 +13,8 @@ import com.chill.box.city.*
 import com.google.android.gms.auth.api.identity.*
 import com.google.android.gms.common.api.Scope
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONObject
 import java.io.File
 import java.net.URL
@@ -29,25 +31,47 @@ internal object DriveSave {
         listOf(Scope("https://www.googleapis.com/auth/drive.appdata"))).build()
     private val files=listOf("chillbox_settings","chill_hex_prefs_v3","chillbox_blockblast","chillbox_watersort",
         "chillbox_tetris","chillbox_arrows","chillbox_2048","chillbox_match3","chillbox_lines98")
-    private val keys=setOf("town_v1","town_name","player_name","google_registered","chillbox_stars","daily_bonus_last_day","daily_bonus_streak","premium_welcome_stars_claimed")
     private val scope=CoroutineScope(SupervisorJob()+Dispatchers.IO)
     private fun marker(c:Context)=AtomicFile(File(c.noBackupFilesDir,"drive.link"))
+    private fun journal(c:Context)=AtomicFile(File(c.noBackupFilesDir,"drive.restore"))
     private fun link(c:Context)=runCatching { marker(c).readFully().decodeToString() }.getOrNull()
     fun linked(c:Context)=marker(c).baseFile.exists()
-    @Synchronized fun unlink(c:Context){ marker(c).delete() }
-    private fun rememberCopy(c:Context,id:String,raw:String){
-        val m=marker(c)
-        val out=m.startWrite()
-        try { out.write((id+" "+hash(raw)).toByteArray()); m.finishWrite(out) }
-        catch(e:Exception){ m.failWrite(out); throw e }
+    fun lastSaved(c: Context): Long = marker(c).baseFile.lastModified()
+    private val _status = MutableStateFlow(CloudSync.IDLE)
+    val status = _status.asStateFlow()
+    @Synchronized fun unlink(c:Context){ marker(c).delete(); _status.value=CloudSync.IDLE }
+
+    private fun AtomicFile.writeText(value: String) {
+        val out = startWrite()
+        try { out.write(value.toByteArray()); finishWrite(out) }
+        catch(e:Exception){ failWrite(out); throw e }
     }
+
+    private fun rememberCopy(c:Context,id:String,raw:String){
+        marker(c).writeText(id+" "+hash(raw))
+        _status.value = CloudSync.SAVED
+    }
+
+    @Synchronized fun recover(c: Context) {
+        if (!journal(c).baseFile.exists()) return
+        _status.value = CloudSync.ERROR
+        runCatching { rollback(c) }
+    }
+
+    private fun rollback(c: Context) {
+        val record = JSONObject(journal(c).readFully().decodeToString())
+        applySnapshot(c, record.getString("local"), validateTown = false)
+        if (record.isNull("link")) marker(c).delete() else marker(c).writeText(record.getString("link"))
+        journal(c).delete()
+    }
+
     private fun hash(s:String)=android.util.Base64.encodeToString(MessageDigest.getInstance("SHA-256").digest(s.toByteArray()),2)
     private fun snapshot(c:Context):String{
-        val root=JSONObject().put("format",1).put("app",c.packageName)
+        val root=JSONObject().put("format",2).put("app",c.packageName)
         for(name in files){
             val data=JSONObject()
             for((k,v) in c.getSharedPreferences(name,0).all.toSortedMap()){
-                if(name==files.first() && k !in keys)continue
+                if(name==files.first() && !isCloudSetting(k, 2))continue
                 data.put(k,when(v){
                     is Int->"i"+v
                     is Long->"l"+v
@@ -61,18 +85,20 @@ internal object DriveSave {
         }
         return root.toString()
     }
-    private fun applySnapshot(c:Context,raw:String){
+    private fun applySnapshot(c:Context,raw:String,validateTown:Boolean=true){
         val root=JSONObject(raw)
-        require(root.getInt("format")==1 && root.getString("app")==c.packageName)
+        val format = root.getInt("format")
+        require(format in 1..2 && root.getString("app")==c.packageName)
         val editors=files.map{ name->
             val data=root.getJSONObject(name)
             val editor=c.getSharedPreferences(name,0).edit()
-            if(name==files.first()) keys.forEach{editor.remove(it)} else editor.clear()
+            if(name==files.first()) c.getSharedPreferences(name,0).all.keys.filter { isCloudSetting(it, format) }.forEach { editor.remove(it) }
+            else editor.clear()
             for(k in data.keys()){
-                require(name!=files.first() || k in keys)
+                require(name!=files.first() || isCloudSetting(k, format))
                 val value=data.getString(k)
                 val v=value.drop(1)
-                if(k=="town_v1"){ require(value.first()=='s'); TownCode.load(v) }
+                if(k=="town_v1"){ require(value.first()=='s'); if (validateTown) TownCode.load(v) }
                 if(k=="chillbox_stars")require(value.first()=='i' && v.toInt() in 0..999999)
                 when(value.first()){
                     'i'->editor.putInt(k,v.toInt())
@@ -115,22 +141,48 @@ internal object DriveSave {
             Copy(obj.getString("id"),obj.getString("createdTime"))
         }
     }
-    @Synchronized fun latest(token:String)=copies(token).firstOrNull()
+    @Synchronized fun availableCopies(token:String)=copies(token).take(3)
+    data class BackupSummary(val size: Int?, val stars: Int?)
+    private fun describe(raw: String): BackupSummary {
+        val data = JSONObject(raw).getJSONObject(files.first())
+        val size = data.optString("town_v1").takeIf { it.startsWith("s") }?.drop(1)?.let {
+            runCatching { TownCode.load(it).n }.getOrNull()
+        }
+        return BackupSummary(size, data.optString("chillbox_stars").drop(1).toIntOrNull())
+    }
+    fun describeLocal(c: Context) = describe(snapshot(c))
+    fun describeCopy(token: String, copy: Copy) = describe(call(token,"drive/v3/files/"+copy.id+"?alt=media"))
     @Synchronized fun restore(c:Context,token:String,copy:Copy){
         val raw=call(token,"drive/v3/files/"+copy.id+"?alt=media")
+        check(!journal(c).baseFile.exists())
         val old=snapshot(c)
-        try { applySnapshot(c,raw);rememberCopy(c,copy.id,raw) }
-        catch(e:Exception){applySnapshot(c,old);throw e}
+        journal(c).writeText(JSONObject().put("local",old).put("link",link(c) ?: JSONObject.NULL).toString())
+        try {
+            applySnapshot(c,raw)
+            rememberCopy(c,copy.id,snapshot(c))
+            journal(c).delete()
+        } catch(e:Exception){
+            _status.value = CloudSync.ERROR
+            runCatching { rollback(c) }
+            throw e
+        }
     }
     @Synchronized fun upload(c:Context,token:String,expected:String?,silent:Boolean=false){
+        check(!journal(c).baseFile.exists())
         val raw=snapshot(c)
         val saved=link(c)
         if(silent && (saved==null || saved.substringAfter(' ')==hash(raw)))return
         val prev=copies(token)
         val last=prev.firstOrNull()?.id
         if(silent) {
-            if(!mayAutoSave(saved,last,hash(raw)))return
-        }else check(last==expected)
+            if(!mayAutoSave(saved,last,hash(raw))) {
+                _status.value = CloudSync.CONFLICT
+                return
+            }
+        }else if (last!=expected) {
+            _status.value = CloudSync.CONFLICT
+            error("Cloud copy changed")
+        }
         val body="--chillbox_boundary\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n"+
             """{"name":"chillbox-v1.json","parents":["appDataFolder"]}"""+
             "\r\n--chillbox_boundary\r\nContent-Type: application/json\r\n\r\n"+raw+"\r\n--chillbox_boundary--\r\n"
@@ -145,24 +197,56 @@ internal object DriveSave {
         delayed=scope.launch { delay(20_000); auto(c) }
     }
     fun auto(c:Context){
-        if(!linked(c))return
-        scope.launch { runCatching {
-            if(link(c)?.substringAfter(' ')==hash(snapshot(c)))return@launch
-            Identity.getAuthorizationClient(c).authorize(request).addOnSuccessListener{ result->
-                result.accessToken?.let{ token-> scope.launch { runCatching { upload(c,token,null,true) } } }
-            }
-        } }
+        if(!linked(c) || journal(c).baseFile.exists())return
+        scope.launch {
+            if (link(c)?.substringAfter(' ') == hash(snapshot(c))) return@launch
+            _status.value = CloudSync.SYNCING
+            runCatching {
+                Identity.getAuthorizationClient(c).authorize(request).addOnSuccessListener { result ->
+                    val token = result.accessToken
+                    if (token == null) _status.value = CloudSync.ERROR
+                    else scope.launch { runCatching { upload(c,token,null,true) }.onFailure { _status.value=CloudSync.ERROR } }
+                }.addOnFailureListener { _status.value = CloudSync.ERROR }
+            }.onFailure { _status.value = CloudSync.ERROR }
+        }
     }
 }
 
-@Composable internal fun CloudDialog(hub:HubSettingsViewModel,close:()->Unit){
+internal enum class CloudSync { IDLE, SYNCING, SAVED, CONFLICT, ERROR }
+
+private val cloudV1Keys = setOf("town_v1","town_name","player_name","google_registered","chillbox_stars",
+    "daily_bonus_last_day","daily_bonus_streak","premium_welcome_stars_claimed")
+
+internal fun isCloudSetting(key: String, format: Int): Boolean = key in cloudV1Keys ||
+    (format >= 2 && (key == "last_solo_game" || key == "last_solo_mode" ||
+        key.startsWith("earned_reward_") || key.startsWith("score_milestone_") || key.startsWith("play_v1_")))
+
+@Composable internal fun CloudStatusLabel() {
+    val ctx = LocalContext.current
+    val status by DriveSave.status.collectAsState()
+    when (status) {
+        CloudSync.SYNCING -> Label(tr("Сохраняю копию…", "Saving backup…"))
+        CloudSync.CONFLICT -> Label(tr("На Диске есть другая версия. Эта партия сохранена на телефоне.",
+            "Drive has a different version. This progress is saved on this phone."), true)
+        CloudSync.ERROR -> Label(tr("Не удалось обновить копию. Проверь подключение в облаке.",
+            "Backup could not be updated. Check your cloud connection."), true)
+        else -> Unit
+    }
+    val last = DriveSave.lastSaved(ctx)
+    if (last > 0) Label(tr("Последняя синхронизация ", "Last synced ") +
+        java.text.DateFormat.getDateTimeInstance().format(java.util.Date(last)))
+}
+
+@Composable internal fun CloudDialog(hub:HubSettingsViewModel,canRestore:Boolean=true,close:()->Unit){
     val ctx=LocalContext.current
     val activity=generateSequence(ctx){(it as? android.content.ContextWrapper)?.baseContext}.filterIsInstance<Activity>().first()
     val client=remember(activity){Identity.getAuthorizationClient(activity)}
     val settings by hub.settings.collectAsState()
     val scope=rememberCoroutineScope()
     var token by remember{mutableStateOf("")}
+    var copies by remember{mutableStateOf(emptyList<DriveSave.Copy>())}
     var copy by remember{mutableStateOf<DriveSave.Copy?>(null)}
+    var compared by remember { mutableStateOf<Pair<DriveSave.BackupSummary, DriveSave.BackupSummary>?>(null) }
     var busy by remember{mutableStateOf(false)}
     var failure by remember{mutableStateOf(false)}
     var done by remember{mutableStateOf(false)}
@@ -179,10 +263,11 @@ internal object DriveSave {
     fun inspect(result:AuthorizationResult){
         val key=result.accessToken ?: return fail()
         hub.markGoogleRegistered()
-        var latest:DriveSave.Copy?=null
-        runJob({ latest=DriveSave.latest(key) },{
+        var found = emptyList<DriveSave.Copy>()
+        runJob({ found=DriveSave.availableCopies(key) },{
             token=key
-            copy=latest
+            copies=found
+            copy=found.firstOrNull()
             // First time after Google registration: immediately open Player Name selection!
             if(hub.settings.value.playerName.isBlank()){
                 pickingName=true
@@ -216,6 +301,7 @@ internal object DriveSave {
 
     Sheet({if(!busy)close()}){
         Label(tr("Аккаунт и Облако Google","Google Account & Backup"),true)
+        CloudStatusLabel()
         when{
             busy->Label(tr("Проверяю данные…","Working…"))
             done->Label(tr("Готово! Копия сохранена.","Done! Backup saved."))
@@ -223,10 +309,15 @@ internal object DriveSave {
                 val restore=confirm=="restore"
                 Label(if(restore)tr("Заменить прогресс на телефоне облачной копией? Игра перезапустится.","Replace local progress with this backup? The app will restart.")
                     else tr("Сделать прогресс с этого телефона основной копией?","Make this phone’s progress the main backup?"))
+                if (restore) compared?.let { (local, remote) ->
+                    fun info(data: DriveSave.BackupSummary): String = (data.size?.let { "$it×$it" } ?: "—") + " · " + (data.stars ?: "—") + " ⭐"
+                    Label(tr("На телефоне ", "On phone ") + info(local))
+                    Label(tr("В копии ", "In backup ") + info(remote))
+                }
                 Action(tr("Подтвердить","Confirm"),true){
                     runJob({
                         if(restore)DriveSave.restore(ctx,token,requireNotNull(copy))
-                        else DriveSave.upload(ctx,token,copy?.id)
+                        else DriveSave.upload(ctx,token,copies.firstOrNull()?.id)
                     },{
                         if(restore){
                             close()
@@ -243,7 +334,16 @@ internal object DriveSave {
                 }
                 if(remote!=null){
                     Label(tr("Найдена копия от ","Backup found • ")+remote.time.take(16).replace('T',' ')+" UTC")
-                    Action(tr("Восстановить на телефоне","Restore on phone"),true){confirm="restore"}
+                    for (candidate in copies) {
+                        Action(candidate.time.take(16).replace('T', ' ') + " UTC", candidate.id == remote.id) { copy = candidate }
+                    }
+                    if (canRestore) Action(tr("Восстановить на телефоне","Restore on phone"),true){
+                        var details: Pair<DriveSave.BackupSummary, DriveSave.BackupSummary>? = null
+                        runJob({ details = DriveSave.describeLocal(ctx) to DriveSave.describeCopy(token, remote) }, {
+                            compared = details
+                            confirm = "restore"
+                        })
+                    } else Label(tr("Для восстановления вернись в главное меню.", "Return to the hub to restore a backup."))
                 }else Label(tr("В этом аккаунте копий пока нет.","No backups in this account yet."))
                 Action(tr("Сохранить с телефона","Back up this phone"),remote==null){confirm="upload"}
                 Action(tr("👤 Изменить имя игрока","👤 Change player name")){pickingName=true}

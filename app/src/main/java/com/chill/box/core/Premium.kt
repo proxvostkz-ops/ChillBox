@@ -128,6 +128,8 @@ internal val LocalOpenPremium = staticCompositionLocalOf<() -> Unit> { {} }
     ready: Boolean,
     close: () -> Unit,
     showCloud: (Boolean) -> Unit,
+    canRestoreCloud: Boolean = true,
+    onOpenTownDemo: () -> Unit = {},
     onPremiumJustUnlocked: () -> Unit = {}
 ) {
     val prefs = LocalContext.current.getSharedPreferences("premium_ui", Context.MODE_PRIVATE)
@@ -168,7 +170,7 @@ internal val LocalOpenPremium = staticCompositionLocalOf<() -> Unit> { {} }
     }
 
     if (active && cloud && !showWelcome) {
-        CloudDialog(hub = hub) {
+        CloudDialog(hub = hub, canRestore = canRestoreCloud) {
             prefs.edit().putBoolean("offered", true).apply()
             showCloud(false)
         }
@@ -181,6 +183,7 @@ internal val LocalOpenPremium = staticCompositionLocalOf<() -> Unit> { {} }
         Sheet(close) {
             Crown()
             Label("ChillBox Premium", true)
+            Action(tr("Попробовать квартал", "Try a city block"), click = onOpenTownDemo)
             AnimatedContent(
                 targetState = page,
                 transitionSpec = { (fadeIn() + slideInHorizontally { it / 3 }) togetherWith fadeOut() },
@@ -205,8 +208,8 @@ internal val LocalOpenPremium = staticCompositionLocalOf<() -> Unit> { {} }
                             Label(tr("Чиллтаун и облако Google", "ChillTown & Google Drive"), true)
                             Label(
                                 tr(
-                                    "Подписка сразу дарит +${StarEconomy.PREMIUM_GIFT} ⭐ в копилку, открывает градостроитель ChillTown (54 вида зданий до 16×16), и облачные сохранения Google Диска. Онлайн-дуэли через интернет готовятся.\n\nЛокальные дуэли по Wi-Fi и Bluetooth остаются бесплатными во всех играх.",
-                                    "Subscribing immediately grants +${StarEconomy.PREMIUM_GIFT} ⭐ and unlocks the ChillTown city builder (54 building types up to 16×16), and Google Drive cloud saves. Internet duels are planned.\n\nLocal Wi-Fi and Bluetooth duels stay free across all games."
+                                    "Подписка сразу дарит +${StarEconomy.PREMIUM_GIFT} ⭐ в копилку, открывает градостроитель ChillTown (57 обычных и 8 коллекционных построек до 24×24), и облачные сохранения Google Диска. Онлайн-дуэли через интернет готовятся.\n\nЛокальные дуэли по Wi-Fi и Bluetooth остаются бесплатными во всех играх.",
+                                    "Subscribing immediately grants +${StarEconomy.PREMIUM_GIFT} ⭐ and unlocks the ChillTown city builder (57 regular buildings and 8 collectibles up to 24×24), and Google Drive cloud saves. Internet duels are planned.\n\nLocal Wi-Fi and Bluetooth duels stay free across all games."
                                 )
                             )
                         }

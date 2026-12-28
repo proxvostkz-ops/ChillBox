@@ -1,6 +1,10 @@
 package com.chill.box
 
+import com.chill.box.city.TownRoot
+import com.chill.box.core.DriveSave
+
 import com.chill.box.core.StarEconomy
+import com.chill.box.hub.OfflineChallenges
 
 import android.content.pm.ActivityInfo
 import android.graphics.Color
@@ -86,6 +90,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        DriveSave.recover(this)
 
         // Default orientation: tablets & foldables (sw >= 500dp) freely rotate; user can also toggle in Settings
         val settingsPrefs = getSharedPreferences("chillbox_settings", MODE_PRIVATE)
@@ -122,8 +127,12 @@ class MainActivity : ComponentActivity() {
                 var firstLaunchAllowDismiss by rememberSaveable { mutableStateOf(false) }
                 var showWhatsNew by rememberSaveable { mutableStateOf(hubVm.isWhatsNewNeeded()) }
                 var showChangelogFromUpdate by rememberSaveable { mutableStateOf(false) }
-                var autoDailyBonusDismissed by rememberSaveable { mutableStateOf(false) }
+
                 val isDailyBonusReady by hubVm.dailyBonusAvailable.collectAsState()
+                val resumeGame by hubVm.resumeGame.collectAsState()
+                var requestedMode by rememberSaveable { mutableStateOf<String?>(null) }
+                var showTownDemo by rememberSaveable { mutableStateOf(false) }
+                var showChallenges by rememberSaveable { mutableStateOf(false) }
                 var activeGameName by rememberSaveable { mutableStateOf<String?>(null) }
                 var showExitDialog by rememberSaveable { mutableStateOf(false) }
                 var showProgress by rememberSaveable { mutableStateOf(false) }
@@ -144,6 +153,7 @@ class MainActivity : ComponentActivity() {
                 LaunchedEffect(duelState.phase, duelState.selectedGame, duelState.seed) {
                     if (duelState.phase == DuelPhase.PLAYING) {
                         showDuelLobby = false
+                        requestedMode = null
                         activeGameName = duelState.selectedGame.name
                     } else if (duelState.phase == DuelPhase.FINISHED && duelState.result == DuelResult.WON) {
                         if (awardedDuelSeed != duelState.seed && duelState.seed != 0L) {
@@ -220,6 +230,8 @@ class MainActivity : ComponentActivity() {
                 }
 
                 CompositionLocalProvider(
+                    com.chill.box.core.LocalFoxHub provides hubVm,
+                    com.chill.box.core.LocalOutfit provides hubVm.outfit.collectAsState().value,
                     LocalPremium provides premium,
                     LocalOpenStarPanel provides {
                         if (hubVm.refreshDailyBonusAvailability()) showGiftFromStars = true
@@ -255,7 +267,10 @@ class MainActivity : ComponentActivity() {
                             null -> HubHomeScreen(
                                 hubVm = hubVm,
                                 maxSupportedRefreshHz = maxRefreshHz,
-                                onSelectGame = { game -> activeGameName = game.name },
+                                onSelectGame = { game -> requestedMode = null; activeGameName = game.name },
+                                resumeText = resumeGame?.label(),
+                                onResumeGame = { resumeGame?.let { requestedMode = it.mode; activeGameName = it.game.name } },
+                                onOpenChallenges = { showChallenges = true },
                                 onOpenDuelLobby = { openDuelForGame(null) },
                                 onOpenPremium = { premiumDirectCheckout = false; premiumOpen = true },
                                 highlightChillTown = highlightChillTown,
@@ -273,6 +288,7 @@ class MainActivity : ComponentActivity() {
                                 hubVm = hubVm,
                                 maxSupportedRefreshHz = maxRefreshHz,
                                 duelSeed = if (duelState.selectedGame == HubGame.HEXA_SORT) activeDuelSeed else null,
+                                resumeMode = requestedMode,
                                 onOpenDuel = { openDuelForGame(HubGame.HEXA_SORT) },
                                 onExitToHub = returnToHub
                             )
@@ -280,6 +296,7 @@ class MainActivity : ComponentActivity() {
                                 hubVm = hubVm,
                                 maxSupportedRefreshHz = maxRefreshHz,
                                 duelSeed = if (duelState.selectedGame == HubGame.BLOCK_BLAST) activeDuelSeed else null,
+                                resumeMode = requestedMode,
                                 onOpenDuel = { openDuelForGame(HubGame.BLOCK_BLAST) },
                                 onExitToHub = returnToHub
                             )
@@ -287,6 +304,7 @@ class MainActivity : ComponentActivity() {
                                 hubVm = hubVm,
                                 maxSupportedRefreshHz = maxRefreshHz,
                                 duelSeed = if (duelState.selectedGame == HubGame.WATER_SORT) activeDuelSeed else null,
+                                resumeMode = requestedMode,
                                 onOpenDuel = { openDuelForGame(HubGame.WATER_SORT) },
                                 onExitToHub = returnToHub
                             )
@@ -294,6 +312,7 @@ class MainActivity : ComponentActivity() {
                                 hubVm = hubVm,
                                 maxSupportedRefreshHz = maxRefreshHz,
                                 duelSeed = if (duelState.selectedGame == HubGame.TETRIS) activeDuelSeed else null,
+                                resumeMode = requestedMode,
                                 onOpenDuel = { openDuelForGame(HubGame.TETRIS) },
                                 onExitToHub = returnToHub
                             )
@@ -301,6 +320,7 @@ class MainActivity : ComponentActivity() {
                                 hubVm = hubVm,
                                 maxSupportedRefreshHz = maxRefreshHz,
                                 duelSeed = if (duelState.selectedGame == HubGame.ARROWS) activeDuelSeed else null,
+                                resumeMode = requestedMode,
                                 onOpenDuel = { openDuelForGame(HubGame.ARROWS) },
                                 onExitToHub = returnToHub
                             )
@@ -308,6 +328,7 @@ class MainActivity : ComponentActivity() {
                                 hubVm = hubVm,
                                 maxSupportedRefreshHz = maxRefreshHz,
                                 duelSeed = if (duelState.selectedGame == HubGame.GAME_2048) activeDuelSeed else null,
+                                resumeMode = requestedMode,
                                 onOpenDuel = { openDuelForGame(HubGame.GAME_2048) },
                                 onExitToHub = returnToHub
                             )
@@ -315,6 +336,7 @@ class MainActivity : ComponentActivity() {
                                 hubVm = hubVm,
                                 maxSupportedRefreshHz = maxRefreshHz,
                                 duelSeed = if (duelState.selectedGame == HubGame.MATCH_THREE) activeDuelSeed else null,
+                                resumeMode = requestedMode,
                                 onOpenDuel = { openDuelForGame(HubGame.MATCH_THREE) },
                                 onExitToHub = returnToHub
                             )
@@ -322,6 +344,7 @@ class MainActivity : ComponentActivity() {
                                 hubVm = hubVm,
                                 maxSupportedRefreshHz = maxRefreshHz,
                                 duelSeed = if (duelState.selectedGame == HubGame.LINES_98) activeDuelSeed else null,
+                                resumeMode = requestedMode,
                                 onOpenDuel = { openDuelForGame(HubGame.LINES_98) },
                                 onExitToHub = returnToHub
                             )
@@ -380,7 +403,6 @@ class MainActivity : ComponentActivity() {
                             DuelLobbyOverlay(
                                 hubVm = hubVm,
                                 initialGame = initGame,
-                                onOpenPremium = { premiumOpen = true },
                                 onClose = { showDuelLobby = false }
                             )
                         }
@@ -395,6 +417,8 @@ class MainActivity : ComponentActivity() {
                                 premiumDirectCheckout = false
                             },
                             showCloud = { cloudOpen = it },
+                            canRestoreCloud = activeGame == null,
+                            onOpenTownDemo = { premiumOpen = false; showTownDemo = true },
                             onPremiumJustUnlocked = {
                                 highlightChillTown = true
                                 uiFlagsPrefs.edit().putBoolean("chilltown_seen_after_premium", false).apply()
@@ -414,25 +438,36 @@ class MainActivity : ComponentActivity() {
                             )
                         }
 
-                        val showAutomaticGift = !showSplash && !showFirstLaunchFlow && !showWhatsNew &&
-                            !showChangelogFromUpdate && activeGame == null && isDailyBonusReady &&
-                            !autoDailyBonusDismissed && !showProgress
-                        if (showGiftFromStars || showAutomaticGift) {
+                        if (showGiftFromStars) {
                             DailyBonusDialog(
                                 streakDay = hubVm.currentDailyStreakDay(),
                                 rewardStars = hubVm.dailyBonusRewardStars(),
                                 bonusAvailable = isDailyBonusReady,
                                 onClaim = {
                                     hubVm.claimDailyBonus()
-                                    if (showGiftFromStars) showProgress = true
                                     showGiftFromStars = false
-                                    autoDailyBonusDismissed = true
+                                    showProgress = true
                                 },
                                 onDismiss = {
                                     showGiftFromStars = false
-                                    autoDailyBonusDismissed = true
+                                    showProgress = true
                                 }
                             )
+                        }
+
+                        if (showTownDemo && !premium) {
+                            val closeDemo = { showTownDemo = false }
+                            Dialog(onDismissRequest = closeDemo, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+                                TownRoot(hubVm, demoOnly = true, exit = closeDemo)
+                            }
+                        }
+                        LaunchedEffect(premium) { if (premium) showTownDemo = false }
+
+                        if (showChallenges) {
+                            val close = { showChallenges = false }
+                            Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+                                OfflineChallenges(hubVm, onBack = close)
+                            }
                         }
 
                         if (showProgress) {
@@ -442,7 +477,7 @@ class MainActivity : ComponentActivity() {
                                 onDismissRequest = close,
                                 properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
                             ) {
-                                ProgressDashboard(progress, onBack = close)
+                                ProgressDashboard(progress, hubVm, onBack = close)
                             }
                         }
 

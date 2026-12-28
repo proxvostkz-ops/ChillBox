@@ -4,6 +4,31 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class FoxPraiseTest {
+    @Test fun largeFontAndShortPanelsKeepFoxyVisible() {
+        for ((width, height) in listOf(304 to 216, 312 to 290, 360 to 440, 620 to 176)) {
+            for (size in listOf(51, 56, 64)) for (i in 0..10) for (j in 0..10) {
+                val x = (width - size) * i / 10
+                val y = (height - size) * j / 10
+                val (w, h) = foxBubbleRoom(width, height, x, y, size, 5, 224, 144)
+                val bh = minOf(h, 144)
+                val pos = foxBubble(width, height, x, y, size, w, bh, 5)
+                assertTrue(w > 0 && bh > 0)
+                assertTrue(pos.x in 0..width-w && pos.y in 0..height-bh)
+                assertTrue(pos.x+w <= x || pos.x >= x+size || pos.y+bh <= y || pos.y >= y+size)
+            }
+        }
+    }
+
+    @Test fun foxSideUsesScreenDensityAndProtectsExistingLargerBadges() {
+        assertEquals(8f, foxSideDp(440f, 2.5f, 48f) * 2.5f * 25.4f / 440f, .001f)
+        for (dpi in listOf(0f, Float.NaN, 320f, 480f, 9999f)) {
+            for (minimum in listOf(48f, 56f, 62f)) {
+                val size = foxSideDp(dpi, 3f, minimum)
+                assertTrue(size in maxOf(50f, minimum)..64f)
+            }
+        }
+    }
+
     @Test fun everydayMovesAreQuiet() {
         assertNull(FoxMoves.stacks(2))
         assertNull(FoxMoves.blocks(1, 2))
@@ -82,7 +107,7 @@ class FoxPraiseTest {
 
     @Test fun speechStaysOnScreenAndOffTheAvatar() {
         for ((width, height) in listOf(320 to 480, 740 to 360, 1024 to 640, 360 to 800)) {
-            for (size in listOf(48, 56)) {
+            for (size in listOf(50, 51, 56, 62, 64)) {
                 for (i in 0..10) for (j in 0..10) {
                     val x = (width - size) * i / 10
                     val y = (height - size) * j / 10
