@@ -34,7 +34,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import com.chill.box.core.CampaignDifficulty
 import com.chill.box.core.cachedBoard
 import com.chill.box.core.rememberBoardLayer
@@ -131,7 +130,7 @@ import kotlin.random.Random
 
 private const val M3_SIZE = 8
 private val M3_COLORS = listOf(
-    TileColor.DUSTY_ROSE,
+    TileColor.INDIGO,
     TileColor.POWDER_BLUE,
     TileColor.SAGE,
     TileColor.BUTTER,
@@ -1312,6 +1311,7 @@ fun Match3GameHost(
     val fallingIndices = remember(state.fallingFx) {
         state.fallingFx.mapTo(HashSet()) { it.toRow * M3_SIZE + it.col }
     }
+    val boardClock = com.chill.box.core.rememberBoardClock()
     val signalMotion = com.chill.box.core.LocalMotionSignal.current
     var frameTimeNanos by remember { mutableLongStateOf(System.nanoTime()) }
     val scratchPath = remember { Path() }
@@ -1325,7 +1325,7 @@ fun Match3GameHost(
 
     val hasMotionFx = state.swapAnim != null || state.poppingFx.isNotEmpty() || state.fallingFx.isNotEmpty()
     LaunchedEffect(hasMotionFx, state.lastMatchStartNanos, state.hintPair, state.hintStartTimeNanos, state.selectedIndex, state.selectedAtNanos, state.boardSpawnNanos) {
-        val popTxtEnd = if (state.lastMatchStartNanos > 0L) state.lastMatchStartNanos + GameAnimation.nanos(560) else 0L
+        val popTxtEnd = if (state.lastMatchGain > 0 && state.lastMatchStartNanos > 0L) state.lastMatchStartNanos + GameAnimation.nanos(560) else 0L
         val hintEnd = maxOf(if (state.hintPair != null) state.hintStartTimeNanos + GameAnimation.nanos(2200) else 0L, popTxtEnd)
         val selEnd = if (state.selectedIndex != null) state.selectedAtNanos + GameAnimation.nanos(2600) else 0L
         val spawnEnd = state.boardSpawnNanos + GameAnimation.nanos(520)
@@ -1334,7 +1334,7 @@ fun Match3GameHost(
         while (true) {
             val moving = hasMotionFx || frameTimeNanos < maxOf(popTxtEnd, spawnEnd)
             if (moving) signalMotion()
-            val now = withFrameNanos { System.nanoTime().also { frameTimeNanos = it } }
+            val now = boardClock.next { frameTimeNanos = it }
             if (!hasMotionFx && now >= maxEnd) break
             if (!moving) kotlinx.coroutines.delay(25L)
         }
@@ -2037,55 +2037,14 @@ private fun DrawScope.drawMatch3Gem(
 
     fun buildShape(cx: Float, cy: Float, radius: Float) {
         scratchPath.rewind()
-        when (gem.colorIndex) {
-            0 -> {
-                scratchPath.moveTo(cx, cy - radius * 1.05f)
-                scratchPath.lineTo(cx + radius * 0.98f, cy)
-                scratchPath.lineTo(cx, cy + radius * 1.05f)
-                scratchPath.lineTo(cx - radius * 0.98f, cy)
-                scratchPath.close()
-            }
-            2 -> {
-                for (i in 0 until 6) {
-                    val a = (60.0 * i - 30.0) * PI / 180.0
-                    val px = cx + radius * cos(a).toFloat()
-                    val py = cy + radius * sin(a).toFloat()
-                    if (i == 0) scratchPath.moveTo(px, py) else scratchPath.lineTo(px, py)
-                }
-                scratchPath.close()
-            }
-            3 -> {
-                val outer = radius * 1.04f
-                val inner = radius * 0.62f
-                for (i in 0 until 8) {
-                    val rad = if (i % 2 == 0) outer else inner
-                    val a = (45.0 * i - 90.0) * PI / 180.0
-                    val px = cx + rad * cos(a).toFloat()
-                    val py = cy + rad * sin(a).toFloat()
-                    if (i == 0) scratchPath.moveTo(px, py) else scratchPath.lineTo(px, py)
-                }
-                scratchPath.close()
-            }
-            4 -> {
-                for (i in 0 until 5) {
-                    val a = (72.0 * i - 90.0) * PI / 180.0
-                    val px = cx + radius * 1.02f * cos(a).toFloat()
-                    val py = cy + radius * 1.02f * sin(a).toFloat() + radius * 0.06f
-                    if (i == 0) scratchPath.moveTo(px, py) else scratchPath.lineTo(px, py)
-                }
-                scratchPath.close()
-            }
-            6, 7 -> {
-                val points = gemFacets[gem.colorIndex]
-                for (i in 0 until points.lastIndex) {
-                    val x = cx + points[i].x * radius
-                    val y = cy + points[i].y * radius
-                    if (i == 0) scratchPath.moveTo(x, y) else scratchPath.lineTo(x, y)
-                }
-                scratchPath.close()
-            }
-            else -> {}
+        // Unit contours are precomputed once. The square and marble use their
+        // own renderers. All polygon passes, including 16-bit bevels, share these.
+        val points = gemFacets[gem.colorIndex]
+        scratchPath.moveTo(cx + points[0].x * radius, cy + points[0].y * radius)
+        for (i in 1 until points.lastIndex) {
+            scratchPath.lineTo(cx + points[i].x * radius, cy + points[i].y * radius)
         }
+        scratchPath.close()
     }
 
     if (palette.isRetro) {
@@ -2134,7 +2093,27 @@ private fun DrawScope.drawMatch3Gem(
                 drawPath(scratchPath, color = style.side.copy(alpha = alpha))
 
                 buildShape(center.x, center.y - depth * 0.15f, r)
-                if (!palette.isHighContrast) {
+                if (palette.isArcade16 && r > 4f) {
+                    // A stepped bezel, inset crown and two pixel glints.
+                    // Reuse the silhouette and scratch path for all six polygon cuts.
+                    val cy = center.y - depth * .15f
+                    val px = (r * .115f).coerceAtLeast(1f)
+                    drawPath(scratchPath, style.side, alpha)
+                    buildShape(center.x, cy - px * .60f, r * .93f)
+                    drawPath(scratchPath, style.rim, alpha)
+                    buildShape(center.x, cy + px * .30f, r * .84f)
+                    drawPath(scratchPath, style.top, alpha)
+                    if (!palette.isHighContrast) {
+                        buildShape(center.x, cy, r * .62f)
+                        drawPath(scratchPath, style.side, alpha * .50f, style = Stroke(px * .68f))
+                        drawPath(scratchPath, style.rim, alpha * .19f)
+                    }
+                    if (gem.special == GemSpecial.NONE && !palette.isHighContrast) {
+                        drawRect(Color.White, Offset(center.x - 3 * px, cy - 3 * px), Size(2 * px, px), alpha * .92f)
+                        drawRect(Color.White, Offset(center.x - 4 * px, cy - 2 * px), Size(px, px), alpha * .80f)
+                    }
+                    buildShape(center.x, cy, r)
+                } else if (!palette.isHighContrast || palette.isLowPoly) {
                     if (palette.isCartoon) {
                         val crown = lerp(style.top, style.rim, 0.23f)
                         val baseShade = lerp(style.top, style.side, 0.28f)
@@ -2171,7 +2150,7 @@ private fun DrawScope.drawMatch3Gem(
                     }
                     // Style-tailored inner crystal facet & specular
                     buildShape(center.x, center.y - depth * 0.18f, r * (if (palette.isLowPoly) 0.62f else 0.56f))
-                    drawPath(scratchPath, style.rim.copy(alpha = alpha * (if (palette.isLowPoly) 0.36f else 0.26f)))
+                    if (!palette.isHighContrast) drawPath(scratchPath, style.rim.copy(alpha = alpha * (if (palette.isLowPoly) 0.36f else 0.26f)))
                     drawPath(
                         scratchPath,
                         color = style.rim.copy(alpha = alpha * (if (palette.isLowPoly) 0.72f else 0.55f)),
@@ -2214,23 +2193,27 @@ private fun DrawScope.drawMatch3Gem(
     }
 
     // Recessed face keeps effect symbols readable even on pale gems.
-    val badge = r * 0.69f
+    // Leave a visible band of the base gem around the symbol, including on diamonds.
+    val angularBadge = palette.isRetro || palette.isLowPoly
+    val badge = r * if (angularBadge) 0.52f else 0.56f
     val backing = if (palette.isHighContrast) Color.Black else style.side
     val ink = Color.White.copy(alpha = alpha)
-    if (palette.isRetro || palette.isLowPoly) {
+    if (angularBadge) {
         scratchPath.rewind()
-        val cut = badge * if (palette.isRetro) 0.18f else 0.48f
+        val cut = badge * if (palette.isRetro) 0.32f else 0.48f
         scratchPath.moveTo(center.x - badge, center.y - badge + cut)
         scratchPath.lineTo(center.x - badge + cut, center.y - badge)
-        scratchPath.lineTo(center.x + badge, center.y - badge)
+        scratchPath.lineTo(center.x + badge - cut, center.y - badge)
+        scratchPath.lineTo(center.x + badge, center.y - badge + cut)
         scratchPath.lineTo(center.x + badge, center.y + badge - cut)
         scratchPath.lineTo(center.x + badge - cut, center.y + badge)
-        scratchPath.lineTo(center.x - badge, center.y + badge)
+        scratchPath.lineTo(center.x - badge + cut, center.y + badge)
+        scratchPath.lineTo(center.x - badge, center.y + badge - cut)
         scratchPath.close()
         drawPath(scratchPath, backing.copy(alpha = alpha))
         drawPath(scratchPath, ink.copy(alpha = alpha * 0.72f), style = Stroke(width = rimW * 0.56f))
     } else {
-        drawCircle(backing.copy(alpha = alpha), badge, center + Offset(0f, r * 0.10f))
+        drawCircle(backing.copy(alpha = alpha), badge, center + Offset(0f, badge * 0.10f))
         drawCircle(backing.copy(alpha = alpha), badge, center)
         drawCircle(ink.copy(alpha = alpha * 0.78f), badge, center, style = Stroke(width = rimW * 0.6f))
     }
@@ -2294,7 +2277,7 @@ private fun DrawScope.drawMatch3Gem(
 private val gemFacets = Array(M3_COLORS.size) { kind ->
     val edges = when (kind) { 0 -> 4; 2 -> 6; 3 -> 8; 6 -> 3; 7 -> 10; else -> 5 }
     Array(edges + 1) { i ->
-        val angle = (i * 2.0 / edges - .5) * PI
+        val angle = (i * 2.0 / edges - (if (kind == 2) 1.0 / 6.0 else .5)) * PI
         val extent = when (kind) {
             3 -> if (i % 2 == 0) 1.04f else .62f
             4 -> 1.02f

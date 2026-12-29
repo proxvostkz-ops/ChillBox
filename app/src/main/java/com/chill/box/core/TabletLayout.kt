@@ -1,5 +1,8 @@
 package com.chill.box.core
 
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -91,10 +94,11 @@ fun rememberSafeDialogPadding(): PaddingValues {
     val isLandscape = cfg.screenWidthDp > cfg.screenHeightDp
     val isShortH = cfg.screenHeightDp < 520
 
-    val topPx = WindowInsets.safeDrawing.getTop(density)
-    val botPx = WindowInsets.safeDrawing.getBottom(density)
-    val leftPx = WindowInsets.safeDrawing.getLeft(density, layoutDir)
-    val rightPx = WindowInsets.safeDrawing.getRight(density, layoutDir)
+    val safe = WindowInsets.safeDrawing.union(LocalHostInsets.current)
+    val topPx = safe.getTop(density)
+    val botPx = safe.getBottom(density)
+    val leftPx = safe.getLeft(density, layoutDir)
+    val rightPx = safe.getRight(density, layoutDir)
 
     val topDp = with(density) { topPx.toDp() }
     val botDp = with(density) { botPx.toDp() }
@@ -280,9 +284,17 @@ fun TabletDialogModifier(widePrefer: Boolean = false, cornerDp: Dp = 28.dp): Mod
     val maxW = rememberDialogMaxWidth(widePrefer = widePrefer)
     val shape = palette.shape(cornerDp)
     return Modifier
-        .safeDrawingPadding()
+        .hostSafePadding()
         .padding(horizontal = 14.dp, vertical = 12.dp)
         .widthIn(max = maxW)
         .fillMaxWidth()
         .border(palette.frameBorderDp(2.2.dp), palette.border, shape)
 }
+
+// Dialog windows can report zero insets. Union takes the maximum on each edge
+// and windowInsetsPadding consumes it for descendants, including nested screens.
+internal val LocalHostInsets = staticCompositionLocalOf { WindowInsets(0, 0, 0, 0) }
+
+@Composable
+internal fun Modifier.hostSafePadding(): Modifier =
+    windowInsetsPadding(WindowInsets.safeDrawing.union(LocalHostInsets.current))

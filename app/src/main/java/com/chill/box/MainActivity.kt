@@ -1,5 +1,8 @@
 package com.chill.box
 
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.safeDrawing
+import com.chill.box.core.LocalHostInsets
 import com.chill.box.city.TownRoot
 import com.chill.box.core.DriveSave
 
@@ -112,8 +115,9 @@ class MainActivity : ComponentActivity() {
             val hubVm: HubSettingsViewModel = viewModel()
             val settings by hubVm.settings.collectAsState()
             val effective = performance.effective
-            val palette = remember(settings.theme, settings.visualStyle, settings.areEffectsEnabled, effective) {
-                appPaletteFor(settings.theme, settings.visualStyle, settings.areEffectsEnabled).copy(powerProfile = effective)
+            val warm = performance.warm
+            val palette = remember(settings.theme, settings.visualStyle, settings.areEffectsEnabled, effective, warm) {
+                appPaletteFor(settings.theme, settings.visualStyle, settings.areEffectsEnabled).copy(powerProfile = effective, warm = warm)
             }
             val typography = remember(settings.visualStyle) {
                 chillBoxTypography(settings.visualStyle)
@@ -241,6 +245,7 @@ class MainActivity : ComponentActivity() {
                     LocalCloud provides { cloudOpen = true },
                     LocalOpenPremium provides { premiumDirectCheckout = false; premiumOpen = true },
                     LocalAppPalette provides palette,
+                        LocalHostInsets provides WindowInsets.safeDrawing,
                     LocalMotionSignal provides remember { performance::motion },
                     LocalAppLanguage provides settings.language,
                     LocalUiClickSound provides hubVm::playButtonClick,
@@ -457,7 +462,7 @@ class MainActivity : ComponentActivity() {
 
                         if (showTownDemo && !premium) {
                             val closeDemo = { showTownDemo = false }
-                            Dialog(onDismissRequest = closeDemo, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+                            Dialog(onDismissRequest = closeDemo, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
                                 TownRoot(hubVm, demoOnly = true, exit = closeDemo)
                             }
                         }
@@ -465,7 +470,7 @@ class MainActivity : ComponentActivity() {
 
                         if (showChallenges) {
                             val close = { showChallenges = false }
-                            Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+                            Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
                                 OfflineChallenges(hubVm, onBack = close)
                             }
                         }

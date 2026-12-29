@@ -1,5 +1,6 @@
 package com.chill.box.city
 
+import com.chill.box.core.hostSafePadding
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.*
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -120,7 +121,7 @@ internal fun AppPalette.townAccentInk() =
             .fillMaxSize()
             .background(Color.Black.copy(alpha=if(p.isDarkSurface)0.68f else 0.48f))
             .clickable(interactionSource=backdropInteraction,indication=null,onClick=close)
-            .safeDrawingPadding()
+            .hostSafePadding()
             .padding(horizontal=12.dp,vertical=10.dp),
         contentAlignment=Alignment.Center
     ){

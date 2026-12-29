@@ -42,7 +42,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.graphics.drawscope.translate
 import com.chill.box.core.CampaignDifficulty
 import com.chill.box.core.cachedBoard
@@ -1154,7 +1153,8 @@ fun TetrisGameHost(
         }
     }
 
-    // Smooth 120Hz exponential piece glide + drop trail & impact recoil (LTPO-safe: stops when settled!)
+    // Time-based exponential piece glide + drop trail & impact recoil (LTPO-safe: stops when settled!)
+    val boardClock = com.chill.box.core.rememberBoardClock()
     val signalMotion = com.chill.box.core.LocalMotionSignal.current
     var frameTimeNanos by remember { mutableLongStateOf(System.nanoTime()) }
     val goldPath = remember { Path() }
@@ -1182,7 +1182,7 @@ fun TetrisGameHost(
         )
         while (true) {
             signalMotion()
-            val now = withFrameNanos { System.nanoTime().also { frameTimeNanos = it } }
+            val now = boardClock.next { frameTimeNanos = it }
             val elapsed = now - lastNs
             lastNs = now
             val smoothX = GameAnimation.blend(elapsed, 32.0)

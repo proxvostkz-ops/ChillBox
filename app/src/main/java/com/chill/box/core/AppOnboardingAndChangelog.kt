@@ -63,8 +63,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
 
 object ChillVersionInfo {
-    const val CURRENT_VERSION_CODE = 106
-    const val CURRENT_VERSION_NAME = "3.0.65"
+    const val CURRENT_VERSION_CODE = 109
+    const val CURRENT_VERSION_NAME = "3.0.68"
 }
 
 data class ChangelogEntry(
@@ -76,6 +76,9 @@ data class ChangelogEntry(
 )
 
 val CHILL_CHANGELOG: List<ChangelogEntry> = listOf(
+    ChangelogEntry(109, "3.0.68", "Энергосбережение", "Декабрь 2026", listOf("Анимации поля в «Балансе» рассчитаны на 60 кадров в секунду, в «Экономии» на 30. Во время звонков и при нагреве нагрузка снижается автоматически.")),
+    ChangelogEntry(108, "3.0.67", "Три в ряд", "Декабрь 2026", listOf("Уменьшили значки бонусов. Теперь ромбы насыщенно-синие, а пятиконечные звёзды остались красными.")),
+    ChangelogEntry(107, "3.0.66", "Интерфейс и графика", "Декабрь 2026", listOf("Исправлены отступы у системных панелей, стили в контрастной теме и самоцветы 16-бит в «Три в ряд».")),
     ChangelogEntry(106, "3.0.65", "Бонусы в Три в ряд", "Декабрь 2026", listOf("В Классике касание выбирает камень. Для активации собери линию его цвета или поменяй местами два соседних бонуса.")),
     ChangelogEntry(105, "3.0.64", "Классика без спешки", "Декабрь 2026", listOf("В одиночной Классике появились подсказки перед тупиком. В Блоках проще старт, а в Три в ряд на 1500 и 4500 очках добавляется по цвету.")),
     ChangelogEntry(104, "3.0.63", "Очки в Гекса-стопках", "Декабрь 2026", listOf("Всплывающая надпись показывает по одному очку за каждую сгоревшую фишку, даже если снизу остались другие цвета.")),
@@ -578,6 +581,9 @@ val CHILL_CHANGELOG: List<ChangelogEntry> = listOf(
 
 
 val CHILL_CHANGELOG_EN: List<ChangelogEntry> = listOf(
+    ChangelogEntry(109, "3.0.68", "Energy use", "December 2026", listOf("Board animations target 60 FPS in Balanced and 30 FPS in Eco. Calls and heat temporarily reduce graphics load.")),
+    ChangelogEntry(108, "3.0.67", "Match 3", "December 2026", listOf("Special icons are smaller. Diamonds are now deep blue, while five-pointed stars stay red.")),
+    ChangelogEntry(107, "3.0.66", "Screen layout and graphics", "December 2026", listOf("Improved spacing around system bars, high contrast styles and 16-bit Match 3 gems.")),
     ChangelogEntry(106, "3.0.65", "Match 3 special gems", "December 2026", listOf("In Classic, a tap selects a gem. Match its color or swap two adjacent specials to trigger them.")),
     ChangelogEntry(105, "3.0.64", "Classic at your own pace", "December 2026", listOf("Solo Classic warns you when options run low. Blocks starts gently. Match 3 adds a color at 1,500 and 4,500 points.")),
     ChangelogEntry(104, "3.0.63", "Hex stack scores", "December 2026", listOf("Score popups show one point per cleared tile, even when other colors remain underneath.")),

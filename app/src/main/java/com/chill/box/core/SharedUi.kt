@@ -2174,7 +2174,7 @@ private fun PowerSelector(
             expanded = open, onDismissRequest = { open = false }, containerColor = palette.surface
         ) {
             PowerProfile.entries.forEach { profile ->
-                val hz = minOf(profile.targetHz, maxHz)
+                val fps = minOf(profile.animationFps, maxHz)
                 val suffix = when (profile) {
                     PowerProfile.ECO -> tr("меньше эффектов", "fewer effects")
                     PowerProfile.BALANCED -> tr("адаптивно", "adaptive")
@@ -2185,7 +2185,7 @@ private fun PowerSelector(
                         Column {
                             Text((if (selected == profile) "✓ " else "") + labels[profile.ordinal],
                                 color = palette.textPrimary, fontWeight = FontWeight.Bold)
-                            Text(tr("До $hz Гц • $suffix", "Up to $hz Hz • $suffix"),
+                            Text(tr("До $fps FPS • $suffix", "Up to $fps FPS • $suffix"),
                                 color = palette.textSecondary, fontSize = 12.sp)
                         }
                     },

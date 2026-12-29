@@ -1,5 +1,6 @@
 package com.chill.box.hub
 
+import com.chill.box.core.hostSafePadding
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.border
@@ -97,7 +98,7 @@ internal fun OfflineChallenges(hub: HubSettingsViewModel, onBack: () -> Unit) {
     BackHandler(onBack = back)
     val p = LocalAppPalette.current
     TactileBackground {
-        Box(Modifier.fillMaxSize().safeDrawingPadding(), contentAlignment = Alignment.TopCenter) {
+        Box(Modifier.fillMaxSize().hostSafePadding(), contentAlignment = Alignment.TopCenter) {
             val challenge = selected
             if (challenge == null) {
                 Column(Modifier.widthIn(max = 520.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(12.dp),
@@ -208,8 +209,7 @@ private fun ChallengeStage(
     BoxWithConstraints(Modifier.fillMaxSize().padding(12.dp), contentAlignment = Alignment.Center) {
         val h = maxHeight
         val wide = maxWidth >= 570.dp && maxWidth > h * 1.18f
-        val side = if (wide) minOf(maxWidth * .49f, h, 540.dp)
-            else minOf(maxWidth, 540.dp, (h - if (controls != null) 330.dp else 266.dp).coerceAtLeast(264.dp))
+        val side = minOf(maxWidth * .49f, h, 540.dp)
         val stack = Modifier.verticalScroll(rememberScrollState()).heightIn(min = h)
         if (wide) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             Column(Modifier.widthIn(max = minOf(this@BoxWithConstraints.maxWidth - side - 16.dp, 420.dp)).then(stack),
@@ -219,12 +219,34 @@ private fun ChallengeStage(
                 actions()
             }
             frame(side)
-        } else Column(Modifier.widthIn(max = 540.dp).fillMaxWidth().then(stack),
-            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.SpaceBetween) {
-            title()
-            Box(Modifier.padding(vertical = 10.dp)) { status() }
-            frame(side)
-            Box(Modifier.padding(top = 12.dp)) { actions() }
+        } else androidx.compose.ui.layout.Layout(
+            modifier = Modifier.widthIn(max = 540.dp).fillMaxWidth().then(stack),
+            content = {
+                Box { title() }
+                Box { status() }
+                Box { frame(540.dp) }
+                Box { actions() }
+            }
+        ) { children, constraints ->
+            // Scroll provides the viewport as minHeight. Measure text and controls
+            // first so a wrapped hint or the second victory button gets real space.
+            val width = constraints.maxWidth
+            val loose = constraints.copy(minHeight = 0)
+            val header = children[0].measure(loose)
+            val info = children[1].measure(loose)
+            val buttons = children[3].measure(loose)
+            val fixed = header.height + info.height + buttons.height
+            val gap = 10.dp.roundToPx()
+            val field = challengeSidePx(width, constraints.minHeight, fixed, gap, 200.dp.roundToPx())
+            val grid = children[2].measure(androidx.compose.ui.unit.Constraints.fixed(field, field))
+            val height = maxOf(constraints.minHeight, fixed + field + gap * 3)
+            val space = (height - fixed - field) / 3
+            layout(width, height) {
+                header.placeRelative(0, 0)
+                info.placeRelative(0, header.height + space)
+                grid.placeRelative((width - field) / 2, header.height + info.height + 2 * space)
+                buttons.placeRelative(0, height - buttons.height)
+            }
         }
     }
 }
@@ -470,3 +492,6 @@ private fun WeeklyPanel(hub: HubSettingsViewModel) {
         text = if (choosing) tr("Отмена", "Cancel") else tr("Бесплатная замена · 1", "Free replacement · 1"),
         onClick = { choosing = !choosing })
 }
+
+internal fun challengeSidePx(width: Int, viewport: Int, fixed: Int, gap: Int, minimum: Int): Int =
+    minOf(width, maxOf(minimum, viewport - fixed - gap * 3))

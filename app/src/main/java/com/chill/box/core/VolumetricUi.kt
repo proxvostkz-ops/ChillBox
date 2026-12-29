@@ -73,7 +73,7 @@ fun Volumetric3DSurface(
     } else {
         depthDp
     }
-    val sideDepth = if (palette.isPixelFamily && !palette.isHighContrast) {
+    val sideDepth = if (palette.isPixelFamily) {
         (effectiveDepth.value * (if (palette.isRetro) 0.48f else 0.34f)).dp.coerceIn(1.5.dp, 3.5.dp)
     } else {
         0.dp
@@ -201,7 +201,33 @@ internal fun Modifier.studioSurfaceFinish(
     accent: Boolean = false,
     alpha: Float = 1f
 ): Modifier {
-    if (!showSpecular || palette.isHighContrast) return this
+    if (!showSpecular) return this
+    if (palette.isHighContrast) return drawWithCache {
+        val unit = density
+        val line = palette.accentBlue.copy(alpha = .83f * alpha)
+        val w = size.width
+        val h = size.height
+        val inset = 4f * unit
+        val span = minOf(w * .24f, 32f * unit)
+        onDrawBehind {
+            if (minOf(w, h) > 16f * unit) when (palette.visualStyle) {
+                VisualStyle.RETRO_8BIT -> {
+                    drawRect(line, Offset(inset, inset), Size(span, 2f * unit))
+                    drawRect(line, Offset(inset, inset), Size(2f * unit, h * .2f))
+                }
+                VisualStyle.ARCADE_16BIT -> {
+                    drawRect(line, Offset(inset, inset), Size(w - inset * 2, unit))
+                    drawRect(palette.accentSage.copy(alpha = alpha), Offset(inset * 2, inset + unit), Size(span, unit))
+                }
+                VisualStyle.LOW_POLY_3D -> {
+                    drawLine(line, Offset(inset, h * .45f), Offset(w * .2f, inset), 2f * unit)
+                    drawLine(line, Offset(w - inset, h * .55f), Offset(w * .8f, h - inset), 2f * unit)
+                }
+                VisualStyle.CARTOON -> drawRoundRect(line, Offset(w * .24f, inset),
+                    Size(w * .52f, 2f * unit), CornerRadius(unit))
+            }
+        }
+    }
     return drawWithCache {
         val w = size.width
         val h = size.height

@@ -9,7 +9,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -80,11 +79,12 @@ fun VictoryConfettiOverlay(
     var startNs by remember(active) { mutableLongStateOf(System.nanoTime()) }
     var nowNs by remember(active) { mutableLongStateOf(startNs) }
 
+    val boardClock = rememberBoardClock()
     LaunchedEffect(active) {
         startNs = System.nanoTime()
         val endNs = startNs + GameAnimation.nanos(2600)
         while (true) {
-            val t = withFrameNanos { System.nanoTime().also { nowNs = it } }
+            val t = boardClock.next { nowNs = it }
             if (t >= endNs) break
         }
     }

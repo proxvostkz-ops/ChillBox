@@ -1,5 +1,6 @@
 package com.chill.box.city
 
+import com.chill.box.core.hostSafePadding
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.widget.Toast
@@ -141,7 +142,7 @@ internal fun TownWorld(hub:HubSettingsViewModel,ru:Boolean,park:Int,readOnly:Boo
     }
     BackHandler{back()}
     Box(Modifier.fillMaxSize()){
-    Column(Modifier.fillMaxSize().safeDrawingPadding().padding(8.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
+    Column(Modifier.fillMaxSize().hostSafePadding().padding(8.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
         // The dock and status get their natural height first. In short windows
         // only the summary can scroll, leaving the map and its gestures independent.
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()){

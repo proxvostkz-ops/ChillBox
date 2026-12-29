@@ -1,5 +1,6 @@
 package com.chill.box.city
 
+import com.chill.box.core.hostSafePadding
 import com.chill.box.core.StarEconomy
 
 import android.app.Activity
@@ -97,7 +98,7 @@ internal fun titleOf(id:Int,ru:Boolean)=when(id){
     TactileBackground{
         if(!demoOnly && (a.unlocked || hub.hasLocalTown())){
             TownWorld(hub,ru,park,readOnly=!a.unlocked,exit=exit)
-        }else Column(Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(16.dp),
+        }else Column(Modifier.fillMaxSize().hostSafePadding().verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement=Arrangement.spacedBy(10.dp), horizontalAlignment=Alignment.CenterHorizontally){
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){
                 TactileSecondaryButton(tr("← Назад","← Back"),onClick=exit,compact=true)

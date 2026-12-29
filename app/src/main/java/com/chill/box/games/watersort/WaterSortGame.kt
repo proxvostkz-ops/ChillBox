@@ -36,7 +36,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
@@ -996,6 +995,7 @@ fun WaterSortHost(
 
     // Smooth per-tube spring lift progress (0f = resting, 1f = lifted) + VSYNC loop for pouring arc & sparkles!
     val liftState = remember { FloatArray(16) { 0f } }
+    val boardClock = com.chill.box.core.rememberBoardClock()
     val signalMotion = com.chill.box.core.LocalMotionSignal.current
     var frameTimeNanos by remember { mutableLongStateOf(System.nanoTime()) }
 
@@ -1004,7 +1004,7 @@ fun WaterSortHost(
         val solvedEndNs = state.solvedPulseStartNanos + GameAnimation.nanos(480)
         while (true) {
             signalMotion()
-            val now = withFrameNanos { System.nanoTime().also { frameTimeNanos = it } }
+            val now = boardClock.next { frameTimeNanos = it }
             val elapsed = now - lastNs
             lastNs = now
             val alpha = GameAnimation.blend(elapsed, 18.0)
@@ -1660,11 +1660,6 @@ internal fun androidx.compose.ui.graphics.drawscope.DrawScope.drawLiquidLayer(
     if (height <= 0f) return
     drawRect(style.top, Offset(left, top), Size(width, height + 1f))
     val edge = minOf(height, if (palette.isHighContrast) 3f else 1.8f * density)
-    if (palette.isHighContrast) {
-        drawRect(style.rim, Offset(left, top), Size(width, edge))
-        return
-    }
-
     val shadowWidth = when {
         palette.isRetro -> .25f
         palette.isArcade16 -> .20f
@@ -1673,7 +1668,8 @@ internal fun androidx.compose.ui.graphics.drawscope.DrawScope.drawLiquidLayer(
     }
     drawRect(style.side.copy(alpha = if (palette.isRetro) .73f else .45f),
         Offset(left + width * (1f - shadowWidth), top), Size(width * shadowWidth, height))
-    drawRect(style.rim.copy(alpha = .82f), Offset(left, top), Size(width, edge))
+    drawRect(if (palette.isHighContrast) Color.White else style.rim.copy(alpha = .82f),
+        Offset(left, top), Size(width, edge))
     when {
         palette.isRetro -> Unit
         palette.isArcade16 -> drawRect(style.rim.copy(alpha = .52f),

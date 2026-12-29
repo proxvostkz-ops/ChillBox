@@ -1,5 +1,6 @@
 package com.chill.box.core
 
+import androidx.compose.ui.graphics.lerp
 import android.graphics.Typeface
 import androidx.compose.foundation.shape.CornerBasedShape
 import androidx.compose.foundation.shape.CutCornerShape
@@ -78,9 +79,10 @@ data class AppPalette(
     val tileRimAlpha: Float,
     val tileRimWidth: Float,
     val tileNumberScale: Float,
-    val powerProfile: PowerProfile = PowerProfile.BALANCED
+    val powerProfile: PowerProfile = PowerProfile.BALANCED,
+    val warm: Boolean = false
 ) {
-    val useShaders get() = areEffectsEnabled && !isHighContrast && powerProfile != PowerProfile.ECO
+    val useShaders get() = !warm && areEffectsEnabled && !isHighContrast && powerProfile != PowerProfile.ECO
     val isRetro: Boolean get() = visualStyle == VisualStyle.RETRO_8BIT
     val isArcade16: Boolean get() = visualStyle == VisualStyle.ARCADE_16BIT
     val isLowPoly: Boolean get() = visualStyle == VisualStyle.LOW_POLY_3D
@@ -123,7 +125,7 @@ data class AppPalette(
 
     private fun makeTileStyle(color: TileColor): TileVisualStyle {
         if (theme == GameTheme.HIGH_CONTRAST) {
-            return when (color) {
+            val base = when (color) {
                 TileColor.SAGE -> TileVisualStyle(Color(0xFF2EE64B), Color(0xFF148A27), Color(0xFFFFFFFF), Color(0xFF000000))
                 TileColor.DUSTY_ROSE -> TileVisualStyle(Color(0xFFFF66B2), Color(0xFFB3246C), Color(0xFFFFFFFF), Color(0xFF000000))
                 TileColor.BUTTER -> TileVisualStyle(Color(0xFFFFEA00), Color(0xFFB5A000), Color(0xFFFFFFFF), Color(0xFF000000))
@@ -131,9 +133,16 @@ data class AppPalette(
                 TileColor.POWDER_BLUE -> TileVisualStyle(Color(0xFF3399FF), Color(0xFF145CA8), Color(0xFFFFFFFF), Color(0xFF000000))
                 TileColor.APRICOT -> TileVisualStyle(Color(0xFFFF8800), Color(0xFFB35800), Color(0xFFFFFFFF), Color(0xFF000000))
                 TileColor.CLAY -> TileVisualStyle(Color(0xFF00E5FF), Color(0xFF008FA3), Color(0xFFFFFFFF), Color(0xFF000000))
-                TileColor.CRIMSON -> TileVisualStyle(Color(0xFFFF1A1A), Color(0xFFA80000), Color(0xFFFFFFFF), Color(0xFFFFFFFF))
+                TileColor.CRIMSON -> TileVisualStyle(Color(0xFFFF1A1A), Color(0xFFA80000), Color(0xFFFFFFFF), Color.Black)
                 TileColor.INDIGO -> TileVisualStyle(Color(0xFF0022AA), Color(0xFF001166), Color(0xFFFFFFFF), Color(0xFFFFFFFF))
                 TileColor.COCOA -> TileVisualStyle(Color(0xFF9E5929), Color(0xFF633414), Color(0xFFFFFFFF), Color(0xFFFFFFFF))
+            }
+            // Keep the face and its text contrast invariant across styles.
+            return when (visualStyle) {
+                VisualStyle.RETRO_8BIT -> base
+                VisualStyle.ARCADE_16BIT -> base.copy(side = lerp(base.side, Color.Black, .32f), rim = Color(0xFFFFF1B2))
+                VisualStyle.LOW_POLY_3D -> base.copy(side = lerp(base.side, Color.Black, .49f), rim = lerp(base.top, Color.White, .64f))
+                VisualStyle.CARTOON -> base.copy(side = lerp(base.side, base.top, .18f))
             }
         }
 

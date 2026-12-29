@@ -1,5 +1,6 @@
 package com.chill.box.core
 
+import com.chill.box.core.hostSafePadding
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
@@ -60,8 +61,8 @@ internal fun FoxWardrobe(hub: HubSettingsViewModel, dismiss: () -> Unit) {
     val scope = rememberCoroutineScope()
     val unlocked = progress.owns(preview)
     val total = FoxOutfit.entries.count { progress.owns(it) }
-    Dialog(onDismissRequest = dismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Box(Modifier.fillMaxSize().safeDrawingPadding().padding(10.dp), contentAlignment = Alignment.Center) {
+    Dialog(onDismissRequest = dismiss, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        Box(Modifier.fillMaxSize().hostSafePadding().padding(10.dp), contentAlignment = Alignment.Center) {
             Column(Modifier.widthIn(max = 510.dp).fillMaxWidth().clip(p.shape(22.dp))
                 .background(p.surface).border(2.dp, p.border, p.shape(22.dp)).padding(12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)) {

@@ -33,7 +33,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import com.chill.box.core.CampaignDifficulty
 import com.chill.box.core.cachedBoard
 import com.chill.box.core.rememberBoardLayer
@@ -868,6 +867,7 @@ fun ArrowsGameHost(
 
     val restingLayer = rememberBoardLayer(palette, state.gridSize, state.tiles, state.hintedTileId, state.blockedBump?.tileId)
     val backgroundLayer = rememberBoardLayer(palette, state.gridSize)
+    val boardClock = com.chill.box.core.rememberBoardClock()
     val signalMotion = com.chill.box.core.LocalMotionSignal.current
     var frameTimeNanos by remember { mutableLongStateOf(System.nanoTime()) }
     val reusableArrowPath = remember { Path() }
@@ -891,7 +891,7 @@ fun ArrowsGameHost(
         while (true) {
             val moving = hasActiveFx || frameTimeNanos < spawnEndNanos
             if (moving) signalMotion()
-            val now = withFrameNanos { System.nanoTime().also { frameTimeNanos = it } }
+            val now = boardClock.next { frameTimeNanos = it }
             if (!hasActiveFx && now >= targetEnd) break
             if (!moving) kotlinx.coroutines.delay(25L)
         }

@@ -52,7 +52,7 @@ fun SeasonalOverlayLayer(
     modifier: Modifier = Modifier
 ) {
     if (holiday == HolidayTheme.NONE || holiday == HolidayTheme.NEW_YEAR || !palette.areEffectsEnabled) return
-    val isEco = palette.powerProfile == PowerProfile.ECO
+    val isEco = palette.warm || palette.powerProfile == PowerProfile.ECO
     val flakeCount = if (isEco) 12 else 28
 
     var nowNs by remember { mutableLongStateOf(0L) }
@@ -60,6 +60,7 @@ fun SeasonalOverlayLayer(
         if (isEco) return@LaunchedEffect
         while (true) {
             withFrameNanos { frame -> nowNs = frame }
+            kotlinx.coroutines.delay(40L)
         }
     }
 

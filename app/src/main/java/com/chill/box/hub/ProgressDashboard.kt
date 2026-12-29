@@ -1,5 +1,6 @@
 package com.chill.box.hub
 
+import com.chill.box.core.hostSafePadding
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -48,7 +49,7 @@ internal fun ProgressDashboard(progress: List<DashboardGame>, hub: HubSettingsVi
     }
     BackHandler(onBack = back)
     TactileBackground {
-        Box(Modifier.fillMaxSize().safeDrawingPadding(), contentAlignment = Alignment.TopCenter) {
+        Box(Modifier.fillMaxSize().hostSafePadding(), contentAlignment = Alignment.TopCenter) {
             BoxWithConstraints(Modifier.widthIn(max = 980.dp).fillMaxSize()) {
                 val fontScale = LocalDensity.current.fontScale
                 val columns = when {

@@ -36,7 +36,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import com.chill.box.core.cachedBoard
 import com.chill.box.core.rememberBoardLayer
 import androidx.compose.ui.Alignment
@@ -961,6 +960,7 @@ fun Lines98GameHost(
     val spawnMap = remember(state.spawnFx) { state.spawnFx.associateBy { it.index } }
     val restingLayer = rememberBoardLayer(palette, state.board, state.selectedIndex, state.shakeFx?.index, state.spawnFx)
     val backgroundLayer = rememberBoardLayer(palette)
+    val boardClock = com.chill.box.core.rememberBoardClock()
     val signalMotion = com.chill.box.core.LocalMotionSignal.current
     var frameTimeNanos by remember { mutableLongStateOf(System.nanoTime()) }
     val studioTypeface = rememberStudioTypeface(palette.isRetro)
@@ -982,7 +982,7 @@ fun Lines98GameHost(
         while (true) {
             val moving = hasActiveFx || frameTimeNanos < popEnd
             if (moving) signalMotion()
-            val now = withFrameNanos { System.nanoTime().also { frameTimeNanos = it } }
+            val now = boardClock.next { frameTimeNanos = it }
             if (!hasActiveFx && now >= bounceEnd) break
             if (!moving) kotlinx.coroutines.delay(25L)
         }

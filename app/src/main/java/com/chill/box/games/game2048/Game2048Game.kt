@@ -37,7 +37,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import com.chill.box.core.cachedBoard
 import com.chill.box.core.rememberBoardLayer
 import androidx.compose.ui.Alignment
@@ -1308,9 +1307,10 @@ private fun Board2048(
         }
     }
 
-    // Finite VSYNC clock: runs at full 90/120 Hz ONLY during 285ms slide + merge/spawn pop!
+    // Finite VSYNC clock: runs at the selected cadence ONLY during 285ms slide + merge/spawn pop!
     val popsByCell = remember(state.popAnims) { state.popAnims.associateBy { it.idx } }
     val backgroundLayer = rememberBoardLayer(palette)
+    val boardClock = com.chill.box.core.rememberBoardClock()
     val signalMotion = com.chill.box.core.LocalMotionSignal.current
     var frameTimeNanos by remember { mutableLongStateOf(System.nanoTime()) }
     LaunchedEffect(state.animStartNanos) {
@@ -1318,7 +1318,7 @@ private fun Board2048(
         val endNanos = state.animStartNanos + GameAnimation.nanos(305)
         while (true) {
             signalMotion()
-            val now = withFrameNanos { System.nanoTime().also { frameTimeNanos = it } }
+            val now = boardClock.next { frameTimeNanos = it }
             if (now >= endNanos) break
         }
     }

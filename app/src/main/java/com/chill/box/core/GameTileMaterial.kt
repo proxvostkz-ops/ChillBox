@@ -33,11 +33,8 @@ internal fun DrawScope.drawGameTile(
     alpha: Float, highlight: Boolean, showGlint: Boolean = true
 ) {
     if (side <= 1f || alpha <= 0f) return
-    if (palette.isHighContrast) {
-        drawStyledArcadeBlock(x, y, side, style, palette, alpha, highlight)
-        return
-    }
-    val face = if (highlight) lerp(style.top, Color.White, .22f) else style.top
+
+    val face = if (highlight && !palette.isHighContrast) lerp(style.top, Color.White, .22f) else style.top
     val rim = if (highlight) Color.White else style.rim
     val edge = style.side
     withTransform({
@@ -71,10 +68,19 @@ internal fun DrawScope.drawGameTile(
                 val corner = CornerRadius(20f)
                 drawRoundRect(edge, Offset(0f, 6f), Size(100f, 94f), corner, alpha = alpha)
                 drawRoundRect(face, Offset(2f, 0f), Size(96f, 84f), corner, alpha = alpha)
-                drawRoundRect(bevelLight, Offset(2f, 0f), Size(96f, 84f), corner, alpha = alpha)
+                if (!palette.isHighContrast) drawRoundRect(bevelLight, Offset(2f, 0f), Size(96f, 84f), corner, alpha = alpha)
                 drawRoundRect(rim, Offset(4f, 3f), Size(92f, 78f), CornerRadius(17f),
                     alpha = alpha * .68f, style = Stroke(3f))
                 if (showGlint) drawRoundRect(Color.White, Offset(16f, 12f), Size(30f, 6f), CornerRadius(3f), alpha = alpha * .53f)
+            }
+        }
+        if (palette.isHighContrast) {
+            val outline = if (highlight) palette.accentSage else Color.White
+            when (palette.visualStyle) {
+                VisualStyle.LOW_POLY_3D -> drawPath(blockFace, outline, alpha, style = Stroke(3f))
+                VisualStyle.RETRO_8BIT -> drawRect(outline, Offset(6f, 6f), Size(88f, 88f), alpha, style = Stroke(3f))
+                else -> drawRoundRect(outline, Offset(3f, 3f), Size(94f, 94f),
+                    CornerRadius(if (palette.isCartoon) 20f else 6f), alpha = alpha, style = Stroke(3f))
             }
         }
         if (highlight) {

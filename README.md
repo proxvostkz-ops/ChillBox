@@ -3,7 +3,7 @@
 </p>
 <h1 align="center">ChillBox</h1>
 <p align="center"><strong>Eight offline puzzle games for Android</strong><br>
-3.0.65 · Android 8.0+ · English / Русский</p>
+3.0.68 · Android 8.0+ · English / Русский</p>
 <p align="center"><a href="README.ru.md">Описание и сборка на русском</a></p>
 
 Play a quiet round on your own or challenge a friend over local Wi-Fi or Bluetooth. Each game has a Classic mode, a second puzzle variant and a two-player duel. No ads or internet connection required to play.
@@ -23,11 +23,11 @@ Play a quiet round on your own or challenge a friend over local Wi-Fi or Bluetoo
 </tr>
 </table>
 
-## What's new in 3.0.65
+## What's new in 3.0.68
 
-In Match 3 Classic, tap to select a special gem. Match it by color or swap two adjacent specials to trigger them. A lone special no longer counts as a move. Ice and duels keep tap activation.
+Board animations target 60 FPS in Balanced and 30 FPS in Eco. When Android reports a call, ChillBox temporarily switches to Eco. As the device warms up, ChillBox disables shaders first and then switches to Eco.
 
-Since 3.0.41, ChillBox has also gained weekly goals, player statistics, Foxy’s wardrobe and friendship levels, and eight collectible buildings. ChillTown now supports maps up to 24×24.
+Match 3 now has deep blue diamonds, red stars and smaller special icons. This update also improves high contrast graphics and spacing around Android system bars.
 
 ## Premium
 

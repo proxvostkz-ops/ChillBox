@@ -34,7 +34,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import com.chill.box.core.CampaignDifficulty
 import com.chill.box.core.cachedBoard
 import com.chill.box.core.rememberBoardLayer
@@ -1124,6 +1123,7 @@ fun BlockBlastHost(
     val latestVm by rememberUpdatedState(vm)
     val latestHubVm by rememberUpdatedState(hubVm)
 
+    val boardClock = com.chill.box.core.rememberBoardClock()
     val signalMotion = com.chill.box.core.LocalMotionSignal.current
     var frameTimeNanos by remember { mutableLongStateOf(System.nanoTime()) }
     val gemPath = remember { Path() }
@@ -1145,7 +1145,7 @@ fun BlockBlastHost(
         if (!hasClearing && System.nanoTime() >= maxEnd) return@LaunchedEffect
         while (true) {
             signalMotion()
-            val now = withFrameNanos { System.nanoTime().also { frameTimeNanos = it } }
+            val now = boardClock.next { frameTimeNanos = it }
             val ret = returningPiece
             if (ret != null && now - ret.startTimeNanos >= ret.durationNanos) {
                 returningPiece = null

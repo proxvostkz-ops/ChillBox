@@ -18,7 +18,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import com.chill.box.core.cachedBoard
 import com.chill.box.core.rememberBoardLayer
 import androidx.compose.ui.Modifier
@@ -241,7 +240,8 @@ fun HexBoardCanvas(
         returningStack = null
     }
 
-    // VSYNC-locked nanosecond clock: runs at full 90/120 Hz only while animations are active
+    // VSYNC-locked nanosecond clock: runs at the selected cadence only while animations are active
+    val boardClock = com.chill.box.core.rememberBoardClock()
     val signalMotion = com.chill.box.core.LocalMotionSignal.current
     var frameTimeNanos by remember { mutableLongStateOf(System.nanoTime()) }
     val hasModelFx = state.flyingTiles.isNotEmpty() ||
@@ -255,7 +255,7 @@ fun HexBoardCanvas(
         frameTimeNanos = System.nanoTime()
         while (true) {
             if (hasModelFx || returningStack != null || frameTimeNanos < liftAnimEndNanos || frameTimeNanos < trayAnimEndNanos) signalMotion()
-            val now = withFrameNanos { System.nanoTime().also { frameTimeNanos = it } }
+            val now = boardClock.next { frameTimeNanos = it }
             val ret = returningStack
             if (ret != null && now - ret.startTimeNanos >= ret.durationNanos) {
                 returningStack = null
@@ -1182,6 +1182,20 @@ private fun DrawScope.drawSingleHexTileCached(
     translate(center.x, center.y) {
         if (palette.isHighContrast) {
             drawPath(cachedPath, color = style.top.copy(alpha = alpha))
+            if (thickness > 0f) {
+                val u = thickness * .48f
+                val light = style.rim.copy(alpha = alpha)
+                when {
+                    palette.isRetro -> drawRect(light, Offset(-3f * u, -3f * u), Size(u, u))
+                    palette.isArcade16 -> {
+                        drawRect(light, Offset(-2f * u, -4f * u), Size(4f * u, .5f * u))
+                        drawRect(light, Offset(-3f * u, -3.5f * u), Size(u, .5f * u))
+                    }
+                    palette.isLowPoly -> drawLine(light, Offset(-3.5f * u, -2f * u),
+                        Offset(0f, -4f * u), u * .55f)
+                    else -> drawOval(light, Offset(-2.8f * u, -3.6f * u), Size(2.4f * u, u))
+                }
+            }
         } else if (palette.isRetro) {
             drawPath(cachedPath, color = style.top.copy(alpha = alpha))
             drawRect(
