@@ -70,6 +70,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -1022,19 +1023,20 @@ fun StudioStatusBannerSlot(
     text: String,
     accent: Boolean,
     modifier: Modifier = Modifier,
-    fontSizeSp: Int = 16
+    fontSizeSp: Int = 16,
+    allowWrap: Boolean = false
 ) {
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(34.dp),
+            .height(if (allowWrap) 50.dp else 34.dp),
         contentAlignment = Alignment.Center
     ) {
         StudioStatusText(
             text = text,
             accent = accent,
             fontSizeSp = fontSizeSp,
-            maxLines = 1
+            maxLines = if (allowWrap) 2 else 1
         )
     }
 }
@@ -1156,7 +1158,10 @@ fun SharedToggleRow(
 }
 
 // =========================================================================
-// ZERO-SCROLL RESPONSIVE SETTINGS DIALOG (2-COL IN LANDSCAPE, COMPACT GRID IN PORTRAIT)
+internal val settingsButtonHeight: Dp
+    @Composable get() = with(androidx.compose.ui.platform.LocalDensity.current) {
+        maxOf(48.dp, 30.dp + 20.sp.toDp())
+    }
 // =========================================================================
 
 @Composable
@@ -1175,7 +1180,6 @@ fun SharedSettingsDialog(
     onNextMusicTrack: (() -> Unit)? = null,
     onHapticChange: (Boolean) -> Unit,
     onPowerProfileChange: (PowerProfile) -> Unit,
-    onTabletModeChange: ((Boolean) -> Unit)? = null,
     onVisualStyleChange: ((VisualStyle) -> Unit)? = null,
     onEffectsChange: ((Boolean) -> Unit)? = null,
     onThemeChange: (GameTheme) -> Unit,
@@ -1260,7 +1264,6 @@ fun SharedSettingsDialog(
                     swatchBg = Color(0xFFE3F5FF),
                     swatchAccent = Color(0xFF5AC972),
                     selected = settings.theme == GameTheme.PASTEL,
-                    compact = isShortScreen,
                     modifier = Modifier.weight(1f),
                     onClick = { onThemeChange(GameTheme.PASTEL) }
                 )
@@ -1269,7 +1272,6 @@ fun SharedSettingsDialog(
                     swatchBg = Color(0xFF1A1E36),
                     swatchAccent = Color(0xFF58CA78),
                     selected = settings.theme == GameTheme.DARK,
-                    compact = isShortScreen,
                     modifier = Modifier.weight(1f),
                     onClick = { onThemeChange(GameTheme.DARK) }
                 )
@@ -1278,7 +1280,6 @@ fun SharedSettingsDialog(
                     swatchBg = Color(0xFF000000),
                     swatchAccent = Color(0xFFFFEA00),
                     selected = settings.theme == GameTheme.HIGH_CONTRAST,
-                    compact = isShortScreen,
                     modifier = Modifier.weight(1f),
                     onClick = { onThemeChange(GameTheme.HIGH_CONTRAST) }
                 )
@@ -1375,36 +1376,19 @@ fun SharedSettingsDialog(
                         onClick = { onEffectsChange(!settings.areEffectsEnabled) }
                     )
                 }
-                if (onMusicChange == null && onTabletModeChange != null) {
-                    CompactToggleChip(
-                        icon = "📱",
-                        label = tr("Планшет", "Tablet"),
-                        checked = settings.isTabletModeEnabled,
-                        modifier = Modifier.weight(1f),
-                        onClick = { onTabletModeChange(!settings.isTabletModeEnabled) }
-                    )
-                }
             }
 
-            // Pair Tablet + Foxy Assistant side-by-side (saves a full vertical row!)
-            if (onTabletModeChange != null || onMascotWidgetChange != null) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    if (onTabletModeChange != null && onMusicChange != null) {
-                        CompactToggleChip(
-                            icon = "📱",
-                            label = tr("Планшет", "Tablet"),
-                            checked = settings.isTabletModeEnabled,
-                            modifier = Modifier.weight(1f),
-                            onClick = { onTabletModeChange(!settings.isTabletModeEnabled) }
-                        )
-                    }
-                    if (onMascotWidgetChange != null) {
-                        FoxSettingsChip(settings.isMascotWidgetVisible, Modifier.weight(1f),
-                            toggle = { onMascotWidgetChange(!settings.isMascotWidgetVisible) },
-                            open = { wardrobe = true })
+            if (onMascotWidgetChange != null) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    CompactToggleChip(
+                        icon = null,
+                        label = tr("Лисёнок", "Foxy"),
+                        checked = settings.isMascotWidgetVisible,
+                        modifier = Modifier.weight(1f),
+                        onClick = { onMascotWidgetChange(!settings.isMascotWidgetVisible) }
+                    )
+                    if (foxHub != null) {
+                        FoxOutfitButton(Modifier.weight(1f)) { wardrobe = true }
                     }
                 }
             }
@@ -1499,7 +1483,7 @@ fun SharedSettingsDialog(
                 ) {
                     SharedIconButton(
                         label = "←",
-                        buttonSize = if (isShortScreen) 40.dp else 44.dp,
+                        buttonSize = settingsButtonHeight,
                         onClick = onDismiss
                     )
                     Text(
@@ -1574,13 +1558,13 @@ fun SharedSettingsDialog(
                     TactileSecondaryButton(
                         text = tr("🔄 Заново", "🔄 Restart"),
                         onClick = onRestart,
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.weight(1f).height(settingsButtonHeight)
                     )
                 }
                 TactilePrimaryButton(
                     text = tr("Готово", "Done"),
                     onClick = onDismiss,
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(1f).height(settingsButtonHeight)
                 )
             }
         }
@@ -1609,7 +1593,7 @@ private fun CompactChoiceChip(
     val border = if (selected) palette.accentSage else palette.border
 
     Volumetric3DSurface(
-        modifier = modifier,
+        modifier = modifier.height(settingsButtonHeight),
         faceTop = faceTop,
         faceBottom = faceBot,
         lipColor = lip,
@@ -1646,7 +1630,7 @@ private fun CompactChoiceChip(
 
 @Composable
 private fun CompactToggleChip(
-    icon: String,
+    icon: String?,
     label: String,
     checked: Boolean,
     modifier: Modifier = Modifier,
@@ -1659,7 +1643,10 @@ private fun CompactToggleChip(
     val border = if (checked) palette.accentSage else palette.border
 
     Volumetric3DSurface(
-        modifier = modifier,
+        modifier = modifier.height(settingsButtonHeight).semantics {
+            role = Role.Switch
+            toggleableState = androidx.compose.ui.state.ToggleableState(checked)
+        },
         faceTop = faceTop,
         faceBottom = faceBot,
         lipColor = lip,
@@ -1667,7 +1654,7 @@ private fun CompactToggleChip(
         cornerDp = 14.dp,
         depthDp = 4.5.dp,
         isAccentFace = checked,
-        contentPadding = PaddingValues(horizontal = 9.dp, vertical = 8.dp),
+        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
         onClick = onClick
     ) {
         Row(
@@ -1679,8 +1666,10 @@ private fun CompactToggleChip(
                 modifier = Modifier.weight(1f),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                val (iconType, _) = remember(icon) { splitIconAndLabel(icon) }
-                if (iconType != null) {
+                val iconType = remember(icon) { icon?.let { splitIconAndLabel(it).first } }
+                if (icon == null) {
+                    FoxPortrait(MascotPose.GREETING, Modifier.size(23.dp), FoxOutfit.CLASSIC)
+                } else if (iconType != null) {
                     ChillVectorIcon(type = iconType, size = 16.dp, tint = palette.textPrimary)
                 } else {
                     Text(text = icon, fontSize = 15.sp)
@@ -1715,7 +1704,7 @@ private fun CompactActionPill(
     val palette = LocalAppPalette.current
     val (iconType, cleanLabel) = remember(label) { splitIconAndLabel(label) }
     Volumetric3DSurface(
-        modifier = modifier,
+        modifier = modifier.height(settingsButtonHeight),
         faceTop = palette.surfaceTop,
         faceBottom = palette.surface,
         lipColor = palette.surfaceLip,
@@ -1752,7 +1741,6 @@ private fun ThemeOptionChip(
     swatchBg: Color,
     swatchAccent: Color,
     selected: Boolean,
-    compact: Boolean = false,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
@@ -1763,7 +1751,7 @@ private fun ThemeOptionChip(
     val border = if (selected) palette.accentSage else palette.border
 
     Volumetric3DSurface(
-        modifier = modifier,
+        modifier = modifier.height(settingsButtonHeight),
         faceTop = faceTop,
         faceBottom = faceBot,
         lipColor = lip,
@@ -1771,17 +1759,17 @@ private fun ThemeOptionChip(
         cornerDp = 14.dp,
         depthDp = 4.5.dp,
         isAccentFace = selected,
-        contentPadding = PaddingValues(vertical = if (compact) 5.dp else 7.dp, horizontal = 4.dp),
+        contentPadding = PaddingValues(vertical = 2.dp, horizontal = 4.dp),
         onClick = onClick
     ) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(if (compact) 3.dp else 4.dp)
+            verticalArrangement = Arrangement.spacedBy(1.dp)
         ) {
             val swatchShape = if (palette.isRetro || palette.isLowPoly) palette.shape(4.dp) else CircleShape
             Box(
                 modifier = Modifier
-                    .size(if (compact) 20.dp else 22.dp)
+                    .size(17.dp)
                     .clip(swatchShape)
                     .background(swatchBg)
                     .border(1.5.dp, if (selected) palette.accentSage else palette.border, swatchShape),
@@ -1789,7 +1777,7 @@ private fun ThemeOptionChip(
             ) {
                 Box(
                     modifier = Modifier
-                        .size(if (compact) 9.dp else 10.dp)
+                        .size(8.dp)
                         .clip(swatchShape)
                         .background(swatchAccent)
                 )
@@ -1997,6 +1985,7 @@ fun GameTutorialDialog(
 
 @Composable
 fun SharedAboutDialog(onDismiss: () -> Unit) {
+    var privacy by rememberSaveable { mutableStateOf(false) }
     val palette = LocalAppPalette.current
     val cfg = LocalConfiguration.current
     val isShortLandscape = cfg.screenHeightDp < 480 && cfg.screenWidthDp > cfg.screenHeightDp
@@ -2011,18 +2000,22 @@ fun SharedAboutDialog(onDismiss: () -> Unit) {
         shape = palette.shape(28.dp),
         title = {
             Text(
-                text = tr("О приложении", "About ChillBox"),
+                text = if (privacy) tr("Конфиденциальность", "Privacy policy") else tr("О приложении", "About ChillBox"),
                 fontSize = 20.sp,
                 fontWeight = FontWeight.Bold
             )
         },
         text = {
+            androidx.compose.runtime.key(privacy) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
             ) {
-            if (isShortLandscape) {
+            if (privacy) {
+                Text(tr("Вячеслав Гау • ChillBox 3.0.72\n\nУстройство. Игры сохраняют настройки, прогресс, звёзды, достижения, образы Лисёнка и город на устройстве. Android может создавать системную резервную копию. Чтобы удалить местные данные, очистите хранилище приложения в настройках Android. Это не удалит копии в облаке.\n\nДуэли рядом. При игре по Wi-Fi или Bluetooth устройства обмениваются именами игроков, сведениями о комнате и ходах. Android 8–11 может потребовать разрешение на местоположение для поиска Bluetooth. Игра не использует координаты для отслеживания. Для одиночных игр эти разрешения не нужны.\n\nОблако. С вашего согласия ChillBox использует закрытую папку приложения на Google Диске. В копию входят имя игрока, игровые сохранения, достижения, баланс, ежедневные награды, город и его название. После подключения изменения могут сохраняться при выходе и после строительства. При восстановлении выбранная копия заменяет локальный прогресс.\n\nОтключить автосохранение можно в разделе «Облако Google». Доступ можно отозвать в аккаунте Google. Сохранённые копии остаются до удаления или замены. Удалить данные приложения на Диске можно через управление подключёнными приложениями Google Диска.\n\nПлатежи. В магазинной версии Google Play обрабатывает платежи и передаёт приложению статус и сведения о покупке для проверки доступа. Подтверждение покупки хранится отдельно от системной резервной копии. ChillBox не запрашивает реквизиты вашей карты. При добровольной поддержке автора реквизиты получателя копируются по вашей команде.\n\nОбмен. Вы можете скопировать код планировки города без баланса или передать открытку выбранному приложению. На переданные данные распространяются правила получателя. Для сервисов Google действует политика Google (policies.google.com/privacy).\n\nВопросы о данных можно направить Вячеславу Гау через контакт поддержки на странице ChillBox в Google Play.",
+                    "Vyacheslav Gau • ChillBox 3.0.72\n\nOn your device. Settings, game progress, stars, achievements, Foxy outfits and your town are stored locally. Android may back up app data. Clear app storage in Android settings to delete local data. Cloud copies are separate.\n\nNearby duels. Players exchange names, room information and moves over Wi-Fi or Bluetooth. Android 8–11 may require location permission for Bluetooth discovery. ChillBox does not use coordinates to track you. Solo games do not need these permissions.\n\nCloud backup. With your authorization, ChillBox stores your player name, game saves, achievements, balance, daily rewards, town and town name in private app storage on Google Drive. Changes may sync when you leave the app or after building. Restoring a selected backup replaces local progress.\n\nTurn off automatic backup under Google Cloud. Revoke access in your Google account. Saved copies remain until replaced or deleted. To remove cloud data, use the connected app management controls in Google Drive.\n\nPayments. In the store version Google Play processes payments and supplies purchase status and details for access checks. Purchase proof is excluded from Android backup. ChillBox does not ask for your card details. Voluntary tips copy the recipient’s payment details at your request.\n\nSharing. You can copy a town layout code without the balance or send a postcard to an app of your choice. The recipient’s policies apply to shared data. Google services are subject to Google’s privacy policy (policies.google.com/privacy).\n\nFor privacy questions contact Vyacheslav Gau using the support contact on the ChillBox Google Play listing."), color = palette.textPrimary, fontSize = 14.sp, lineHeight = 19.sp)
+            } else if (isShortLandscape) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
@@ -2045,7 +2038,7 @@ fun SharedAboutDialog(onDismiss: () -> Unit) {
                             color = palette.textSecondary
                         )
                         Text(
-                            text = tr("Спокойный офлайн-сборник логических игр без рекламы, подписок и таймеров. Поддерживает локальные дуэли 1 на 1 по Wi-Fi и Bluetooth без серверов.", "A calm offline puzzle collection with zero ads, subscriptions, or timers. Supports local 2P duels over Wi-Fi and Bluetooth with no servers."),
+                            text = tr("Восемь головоломок без рекламы. Играй в одиночку офлайн или вдвоём по Wi-Fi и Bluetooth.", "Eight ad-free puzzles. Play solo offline or with a friend over Wi-Fi or Bluetooth."),
                             fontSize = 13.sp,
                             color = palette.textSecondary,
                             lineHeight = 17.sp
@@ -2081,21 +2074,20 @@ fun SharedAboutDialog(onDismiss: () -> Unit) {
                         textAlign = TextAlign.Center
                     )
                     Text(
-                        text = tr("Спокойный офлайн-сборник логических игр без рекламы, подписок и таймеров. Поддерживает локальные дуэли 1 на 1 по Wi-Fi и Bluetooth без серверов.", "A calm offline puzzle collection with zero ads, subscriptions, or timers. Supports local 2P duels over Wi-Fi and Bluetooth with no servers."),
+                        text = tr("Восемь головоломок без рекламы. Играй в одиночку офлайн или вдвоём по Wi-Fi и Bluetooth.", "Eight ad-free puzzles. Play solo offline or with a friend over Wi-Fi or Bluetooth."),
                         fontSize = 13.sp,
                         color = palette.textSecondary,
                         textAlign = TextAlign.Center,
                         lineHeight = 18.sp
                     )
-                    Text(
-                        text = tr("Конфиденциальность: 0 трекеров • 0 рекламы • Без серверов", "Privacy: 0 trackers • 0 ads • No external servers"),
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = palette.accentSage,
-                        textAlign = TextAlign.Center
-                    )
                 }
             }
+            }
+            }
+        },
+        dismissButton = {
+            androidx.compose.material3.TextButton(onClick = { privacy = !privacy }) {
+                Text(if (privacy) tr("Назад", "Back") else tr("Конфиденциальность", "Privacy policy"), color = palette.textPrimary)
             }
         },
         confirmButton = {

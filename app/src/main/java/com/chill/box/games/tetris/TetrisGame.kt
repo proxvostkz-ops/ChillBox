@@ -1534,6 +1534,7 @@ fun TetrisGameHost(
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val layoutInfo = computeWindowLayout(maxWidth.value, maxHeight.value)
             val isTablet = layoutInfo.isTablet
+            val foxDock = com.chill.box.core.rememberFoxDock(hubSettings.isMascotWidgetVisible, minOf(maxWidth, maxHeight))
 
             val nearTop = !isDuel && state.mode == TetrisMode.CLASSIC && !state.isPaused &&
                 !state.isClearing && !state.isGameOver && state.slowMoSecondsLeft <= 0 &&
@@ -1573,7 +1574,7 @@ fun TetrisGameHost(
                 val sidePanelW = (maxWidth.value * 0.25f).coerceIn(196f, 272f).dp
                 val compactHeight = maxHeight.value < 620f
                 val ultraCompactH = maxHeight.value < 460f
-                val keycapH = if (ultraCompactH) 42.dp else 52.dp
+                val keycapH = if (maxHeight < 340.dp) 36.dp else if (ultraCompactH) 42.dp else 52.dp
                 val previewBox = if (ultraCompactH) 42.dp else if (compactHeight) 54.dp else 64.dp
                 val btnSz = if (ultraCompactH) 38.dp else 46.dp
 
@@ -1639,6 +1640,11 @@ fun TetrisGameHost(
                             }
                         }
 
+                        if (foxDock.side > 0.dp) {
+                            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                Spacer(foxDock.space(Modifier.size(foxDock.side)))
+                            }
+                        }
                         Column(
                             modifier = Modifier.fillMaxWidth(),
                             verticalArrangement = Arrangement.spacedBy(if (ultraCompactH) 6.dp else 8.dp)
@@ -1709,7 +1715,7 @@ fun TetrisGameHost(
                                 )
                             }
 
-                            if (ultraCompactH) {
+                            if (compactHeight) {
                                 Text(
                                     text = tr("Ур.${state.level} • Линии: ${state.lines}", "Lv.${state.level} • Lines: ${state.lines}"),
                                     color = palette.textSecondary,
@@ -1717,14 +1723,7 @@ fun TetrisGameHost(
                                     fontWeight = FontWeight.Bold,
                                     maxLines = 1
                                 )
-                            } else if (compactHeight) {
-                                TabletDualStatCard(
-                                    leftLabel = tr("Уровень", "Level"),
-                                    leftValue = "${state.level}",
-                                    rightLabel = tr("Линии", "Lines"),
-                                    rightValue = "${state.lines}",
-                                    compact = true
-                                )
+                                com.chill.box.core.CompactBrixBoosters(ttBoosters)
                             } else {
                                 StudioBoosterDock(
                                     boosters = ttBoosters,
@@ -1810,7 +1809,8 @@ fun TetrisGameHost(
                             tr("Уровень ${state.level} • Линии: ${state.lines}", "Level ${state.level} • Lines: ${state.lines}")
                         },
                         accent = nearTop || state.statusBanner != null || state.isPaused || state.slowMoSecondsLeft > 0,
-                        modifier = Modifier.widthIn(max = maxContentW)
+                        allowWrap = hubSettings.isMascotWidgetVisible,
+                        modifier = foxDock.space(Modifier.widthIn(max = maxContentW).fillMaxWidth())
                     )
 
                     Spacer(modifier = Modifier.height(4.dp))
@@ -1918,7 +1918,7 @@ fun TetrisGameHost(
                 (!isDuel || duelState.phase == DuelPhase.PLAYING) &&
                 !state.isLevelCompleted && !state.isGameOver && !state.isPaused
             ) {
-                GameFoxy(hubVm, HubGame.TETRIS)
+                GameFoxy(hubVm, HubGame.TETRIS, dock = foxDock)
             }
 
             VictoryConfettiOverlay(active = state.isLevelCompleted)
@@ -1988,7 +1988,6 @@ fun TetrisGameHost(
                         showTutorial = true
                     },
                     onPowerProfileChange = hubVm::setPowerProfile,
-                onTabletModeChange = hubVm::setTabletModeEnabled,
                     onVisualStyleChange = hubVm::setVisualStyle,
                     onEffectsChange = hubVm::setEffectsEnabled,
                     onThemeChange = hubVm::setTheme,

@@ -26,6 +26,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -448,3 +450,27 @@ private fun StudioBoosterChip(
     }
 }
 
+
+@Composable
+internal fun CompactBrixBoosters(boosters: List<StudioBoosterSpec>) {
+    val p = LocalAppPalette.current
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        boosters.forEach { spec ->
+            val label = spec.badgeOverride ?: if (spec.count > 0) "×${spec.count}" else "★${spec.price}"
+            Volumetric3DSurface(
+                modifier = Modifier.weight(1f).height(50.dp).semantics { contentDescription = spec.title },
+                faceTop = if (spec.active) p.accentSageSoft else p.surfaceTop,
+                faceBottom = p.surface, lipColor = p.surfaceLip,
+                borderColor = if (spec.active) p.accentSage else p.border,
+                enabled = spec.enabled, cornerDp = 10.dp, depthDp = 3.dp,
+                contentPadding = PaddingValues(0.dp), onClick = spec.onClick
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    BoosterArtwork(spec.icon, 23.dp, spec.active, if (spec.enabled) 1f else .48f)
+                    Text(label, fontSize = 11.sp, lineHeight = 13.sp, color = p.textPrimary,
+                        fontWeight = FontWeight.Bold, maxLines = 1)
+                }
+            }
+        }
+    }
+}

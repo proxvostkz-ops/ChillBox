@@ -1036,6 +1036,7 @@ fun ArrowsGameHost(
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val layoutInfo = computeWindowLayout(maxWidth.value, maxHeight.value)
             val isTablet = layoutInfo.isTablet
+            val foxDock = com.chill.box.core.rememberFoxDock(hubSettings.isMascotWidgetVisible, minOf(maxWidth, maxHeight))
 
             val arBoosters = listOf(
                 StudioBoosterSpec(
@@ -1081,7 +1082,7 @@ fun ArrowsGameHost(
                     modifier = Modifier
                         .fillMaxSize()
                         .safeDrawingPadding()
-                        .padding(horizontal = 24.dp, vertical = 14.dp),
+                        .padding(start = maxOf(24.dp, foxDock.side + 8.dp), end = 24.dp, top = 14.dp, bottom = 14.dp),
                     horizontalArrangement = Arrangement.spacedBy(20.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -1201,7 +1202,8 @@ fun ArrowsGameHost(
                     StudioStatusBannerSlot(
                         text = arStatusText,
                         accent = arStatusAccent,
-                        modifier = Modifier.widthIn(max = maxContentW)
+                        allowWrap = hubSettings.isMascotWidgetVisible,
+                        modifier = foxDock.space(Modifier.widthIn(max = maxContentW).fillMaxWidth())
                     )
 
                     boardCanvas(
@@ -1226,10 +1228,7 @@ fun ArrowsGameHost(
                 (!isDuel || duelState.phase == DuelPhase.PLAYING) &&
                 !state.isLevelCompleted && !state.isDeadlocked
             ) {
-                GameFoxy(hubVm, HubGame.ARROWS, Modifier.padding(
-                    top = if (layoutInfo.isLandscapeSplit) 58.dp else 110.dp,
-                    bottom = if (layoutInfo.isLandscapeSplit) 8.dp else 80.dp
-                ))
+                GameFoxy(hubVm, HubGame.ARROWS, dock = if (layoutInfo.isLandscapeSplit) null else foxDock)
             }
 
             VictoryConfettiOverlay(active = state.isLevelCompleted)
@@ -1314,7 +1313,6 @@ fun ArrowsGameHost(
                         showTutorial = true
                     },
                     onPowerProfileChange = hubVm::setPowerProfile,
-                onTabletModeChange = hubVm::setTabletModeEnabled,
                     onVisualStyleChange = hubVm::setVisualStyle,
                     onEffectsChange = hubVm::setEffectsEnabled,
                     onThemeChange = hubVm::setTheme,

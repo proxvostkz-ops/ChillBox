@@ -957,6 +957,7 @@ fun Game2048Host(
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val layoutInfo = computeWindowLayout(maxWidth.value, maxHeight.value)
             val isTablet = layoutInfo.isTablet
+            val foxDock = com.chill.box.core.rememberFoxDock(hubSettings.isMascotWidgetVisible, minOf(maxWidth, maxHeight))
             val isLandscapeSplit = layoutInfo.isLandscapeSplit
 
             val g2Boosters = listOf(
@@ -999,7 +1000,7 @@ fun Game2048Host(
                     modifier = Modifier
                         .fillMaxSize()
                         .safeDrawingPadding()
-                        .padding(horizontal = 24.dp, vertical = 14.dp),
+                        .padding(start = maxOf(24.dp, foxDock.side + 8.dp), end = 24.dp, top = 14.dp, bottom = 14.dp),
                     horizontalArrangement = Arrangement.spacedBy(20.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -1124,7 +1125,8 @@ fun Game2048Host(
                     StudioStatusBannerSlot(
                         text = g2StatusText,
                         accent = g2StatusAccent,
-                        modifier = Modifier.widthIn(max = maxContentW)
+                        allowWrap = hubSettings.isMascotWidgetVisible,
+                        modifier = foxDock.space(Modifier.widthIn(max = maxContentW).fillMaxWidth())
                     )
 
                     BoxWithConstraints(
@@ -1159,7 +1161,7 @@ fun Game2048Host(
                 (!isDuel || duelState.phase == DuelPhase.PLAYING) &&
                 !state.showWinDialog && !state.isGameOver
             ) {
-                GameFoxy(hubVm, HubGame.GAME_2048)
+                GameFoxy(hubVm, HubGame.GAME_2048, dock = if (layoutInfo.isLandscapeSplit) null else foxDock)
             }
 
             VictoryConfettiOverlay(active = state.showWinDialog)
@@ -1251,7 +1253,6 @@ fun Game2048Host(
                         showTutorial = true
                     },
                     onPowerProfileChange = hubVm::setPowerProfile,
-                    onTabletModeChange = hubVm::setTabletModeEnabled,
                     onVisualStyleChange = hubVm::setVisualStyle,
                     onEffectsChange = hubVm::setEffectsEnabled,
                     onThemeChange = hubVm::setTheme,

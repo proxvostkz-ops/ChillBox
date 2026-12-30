@@ -293,7 +293,6 @@ fun StudioModeMenuScreen(
                     onNextMusicTrack = if (musicInfo.canSkipTrack) hubVm::nextMusicTrack else null,
                     onHapticChange = hubVm::setHapticEnabled,
                     onPowerProfileChange = hubVm::setPowerProfile,
-                    onTabletModeChange = hubVm::setTabletModeEnabled,
                     onVisualStyleChange = hubVm::setVisualStyle,
                     onEffectsChange = hubVm::setEffectsEnabled,
                     onThemeChange = hubVm::setTheme,

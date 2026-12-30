@@ -25,6 +25,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -93,8 +98,22 @@ internal fun foxBubble(
     }
 }
 
+// Measure the actual instruction row instead of guessing the combined HUD height.
+internal class FoxDock(val side: Dp) {
+    var origin by mutableStateOf<Offset?>(null)
+    fun space(modifier: Modifier): Modifier = if (side == 0.dp) modifier else
+        modifier.heightIn(min = side).onGloballyPositioned { origin = it.positionInRoot() }
+            .padding(start = side + 5.dp)
+}
+
 @Composable
-internal fun GameFoxy(hubVm: HubSettingsViewModel, game: HubGame, modifier: Modifier = Modifier) {
+internal fun rememberFoxDock(visible: Boolean, minimum: Dp): FoxDock {
+    val side = if (!visible) 0.dp else foxWidgetSide(if (minimum >= 528.dp) 56f else 48f)
+    return remember(side, minimum) { FoxDock(side) }
+}
+
+@Composable
+internal fun GameFoxy(hubVm: HubSettingsViewModel, game: HubGame, modifier: Modifier = Modifier, dock: FoxDock? = null) {
     val palette = LocalAppPalette.current
     val owner = LocalLifecycleOwner.current
     val rank by hubVm.friendRank.collectAsState()
@@ -149,9 +168,13 @@ internal fun GameFoxy(hubVm: HubSettingsViewModel, game: HubGame, modifier: Modi
         val spanY = height - px
         val gap = with(density) { 5.dp.roundToPx() }
         val slot = "game_fox_${game.name}_" + if (wide) "wide" else "tall"
-        var anchor by remember(slot, spanX, spanY) {
-            val top = with(density) { 105.dp.toPx() }
-            val start = FoxAnchor(0f, if (wide) 0f else (top / spanY.coerceAtLeast(1)).coerceIn(0f, 1f))
+        var overlay by remember { mutableStateOf(Offset.Zero) }
+        val home = dock?.origin
+        var anchor by remember(slot, spanX, spanY, home, overlay) {
+            val start = if (home != null) FoxAnchor(
+                ((home.x - overlay.x) / spanX.coerceAtLeast(1)).coerceIn(0f, 1f),
+                ((home.y - overlay.y) / spanY.coerceAtLeast(1)).coerceIn(0f, 1f)
+            ) else FoxAnchor(0f, if (wide) 0f else (with(density) { 105.dp.toPx() } / spanY.coerceAtLeast(1)).coerceIn(0f, 1f))
             mutableStateOf(hubVm.loadGameFox(slot, start))
         }
         val text = promotion?.celebration() ?: message
@@ -162,7 +185,7 @@ internal fun GameFoxy(hubVm: HubSettingsViewModel, game: HubGame, modifier: Modi
         val bubbleWidth = with(density) { 224.dp.roundToPx() }
         val bubbleHeight = with(density) { 64.sp.roundToPx() + 16.dp.roundToPx() }
         Layout(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize().onGloballyPositioned { overlay = it.positionInRoot() },
             content = {
                 Box(
                     modifier = Modifier
@@ -170,7 +193,7 @@ internal fun GameFoxy(hubVm: HubSettingsViewModel, game: HubGame, modifier: Modi
                         .let { m -> if (palette.powerProfile == PowerProfile.ECO) m else m.shadow(if (dragging) 6.dp else 2.dp, frame) }
                         .background(if (celebrating) palette.accentGoldSoft else palette.surfaceTop, frame)
                         .border(palette.frameBorderDp(1.5.dp), if (celebrating) palette.accentSage else palette.border, frame)
-                        .pointerInput(slot, spanX, spanY) {
+                        .pointerInput(slot, spanX, spanY, home, overlay) {
                             fun finishDrag() {
                                 dragging = false
                                 hubVm.saveGameFox(slot, anchor)

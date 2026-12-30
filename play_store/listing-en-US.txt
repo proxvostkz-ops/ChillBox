@@ -1,0 +1,19 @@
+ChillBox — 8 Puzzle Games
+
+Eight ad-free puzzles, nearby Wi-Fi and Bluetooth duels, and your own ChillTown.
+
+Sort colors into tubes, set off a chain reaction in Match 3 or beat your high score. Each puzzle has two modes. Play solo offline.
+
+• Hex Stacks and Blocks 8×8 — make the most of every space.
+• Flasks and Arrows — find the right sequence of moves.
+• Brix and 2048 — clear rows and merge numbers.
+• Match 3 and Lines 98 — plan your combinations several moves ahead.
+
+Earn stars for boosters, unlock outfits for Foxy and track personal records in My Progress. Pick from four visual styles and three color themes.
+
+Challenge a nearby friend over Wi-Fi or Bluetooth. Local duels require no subscription.
+
+ChillTown is a separate expansion. Grow your town, manage power and the environment, and collect special buildings. Explore the town in this test version.
+
+What's new in 3.0.72
+Fixed star transfers and saved rewards when the wallet is full. Brix boosters are available in landscape. Foxy leaves room for hints.

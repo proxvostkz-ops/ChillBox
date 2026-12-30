@@ -58,7 +58,7 @@ class HubSettingsViewModel(app: Application) : AndroidViewModel(app) {
             isHapticEnabled = settingsPrefs.getBoolean("haptic_enabled", true),
             powerProfile = PowerProfile.load(settingsPrefs.getString("power_profile", null),
                 settingsPrefs.getBoolean("high_refresh_enabled", true)),
-            isTabletModeEnabled = settingsPrefs.getBoolean("tablet_mode_enabled", defaultTabletMode),
+            isTabletModeEnabled = defaultTabletMode,
             visualStyle = runCatching {
                 VisualStyle.valueOf(
                     settingsPrefs.getString("visual_style", VisualStyle.CARTOON.name)
@@ -234,13 +234,18 @@ class HubSettingsViewModel(app: Application) : AndroidViewModel(app) {
         if (pending.isEmpty()) return 0
         val editor = settingsPrefs.edit()
         for (id in pending.keys) editor.putBoolean("earned_reward_" + id, true)
-        val available = _stars.value + pending.values.sum().toLong() + settingsPrefs.getLong("play_v1_pending", 0)
-        val bank = minOf(999_999L, available).toInt()
-        val gain = bank - _stars.value
-        editor.putLong("play_v1_pending", available - bank)
-            .putInt("chillbox_stars", bank).apply()
+        val reward = pending.values.sumOf { it.toLong() }
+        val bank = stageStars(editor, reward)
+        editor.apply()
         _stars.value = bank
-        return gain
+        return reward.toInt()
+    }
+
+    // Store all earned stars in the same edit as the reward marker.
+    private fun stageStars(editor: android.content.SharedPreferences.Editor, amount: Long): Int {
+        val result = creditStars(_stars.value, settingsPrefs.getLong("play_v1_pending", 0), amount)
+        editor.putLong("play_v1_pending", result.pending).putInt("chillbox_stars", result.bank)
+        return result.bank
     }
 
     private fun returnPending() {
@@ -294,12 +299,11 @@ class HubSettingsViewModel(app: Application) : AndroidViewModel(app) {
         }
         val nextStreak = computeNextDailyStreak()
         val reward = StarEconomy.dailyGift(nextStreak)
-        val bank = (_stars.value + reward).coerceAtMost(999_999)
-        settingsPrefs.edit()
+        val editor = settingsPrefs.edit()
             .putInt("daily_bonus_last_day", today)
             .putInt("daily_bonus_streak", nextStreak)
-            .putInt("chillbox_stars", bank)
-            .apply()
+        val bank = stageStars(editor, reward.toLong())
+        editor.apply()
         _stars.value = bank
         playVictoryChime()
         _dailyBonusAvailable.value = false
@@ -387,10 +391,9 @@ class HubSettingsViewModel(app: Application) : AndroidViewModel(app) {
                 if (previous >= 0) reward = (previous until tier).sumOf(StarEconomy::milestoneReward)
             }
         }
-        val bank = (_stars.value + reward).coerceAtMost(999_999)
+        val bank = if (reward > 0) stageStars(editor, reward.toLong()) else _stars.value
         if (reward > 0) {
-            editor.putInt("chillbox_stars", bank)
-            ledger.record(editor, game, PlayStats(earned = (bank - _stars.value).toLong()))
+            ledger.record(editor, game, PlayStats(earned = reward.toLong()))
         }
         if (changed) editor.apply()
         _stars.value = bank
@@ -400,9 +403,9 @@ class HubSettingsViewModel(app: Application) : AndroidViewModel(app) {
     @Synchronized internal fun awardOnce(key: String, reward: Int, game: HubGame? = null): Boolean {
         val flag = "earned_reward_" + key
         if (settingsPrefs.getBoolean(flag, false)) return false
-        val bank = (_stars.value + reward).coerceAtMost(999_999)
-        val editor = settingsPrefs.edit().putBoolean(flag, true).putInt("chillbox_stars", bank)
-        if (game != null) ledger.record(editor, game, PlayStats(levels = 1, earned = (bank - _stars.value).toLong()))
+        val editor = settingsPrefs.edit().putBoolean(flag, true)
+        val bank = stageStars(editor, reward.toLong())
+        if (game != null) ledger.record(editor, game, PlayStats(levels = 1, earned = reward.toLong()))
         editor.apply()
         _stars.value = bank
         if (game != null) { evaluateBadges(changedGame = game); checkWeek() }
@@ -413,9 +416,9 @@ class HubSettingsViewModel(app: Application) : AndroidViewModel(app) {
 
     @Synchronized fun addStars(amount: Int, game: HubGame? = null) {
         if (amount <= 0) return
-        val next = (_stars.value + amount).coerceAtMost(999_999)
-        val editor = settingsPrefs.edit().putInt("chillbox_stars", next)
-        if (game != null) ledger.record(editor, game, PlayStats(earned = (next - _stars.value).toLong()))
+        val editor = settingsPrefs.edit()
+        val next = stageStars(editor, amount.toLong())
+        if (game != null) ledger.record(editor, game, PlayStats(earned = amount.toLong()))
         editor.apply()
         _stars.value = next
     }
@@ -552,11 +555,6 @@ class HubSettingsViewModel(app: Application) : AndroidViewModel(app) {
         settingsPrefs.edit().putString("power_profile", profile.name)
             .putBoolean("high_refresh_enabled", profile != PowerProfile.ECO).apply()
         _settings.update { it.copy(powerProfile = profile) }
-    }
-
-    fun setTabletModeEnabled(enabled: Boolean) {
-        settingsPrefs.edit().putBoolean("tablet_mode_enabled", enabled).apply()
-        _settings.update { it.copy(isTabletModeEnabled = enabled) }
     }
 
     fun setVisualStyle(style: VisualStyle) {

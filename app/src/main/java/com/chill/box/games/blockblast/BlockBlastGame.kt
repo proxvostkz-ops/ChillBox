@@ -1171,6 +1171,7 @@ fun BlockBlastHost(
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val layoutInfo = computeWindowLayout(maxWidth.value, maxHeight.value)
             val isTablet = layoutInfo.isTablet
+            val foxDock = com.chill.box.core.rememberFoxDock(hubSettings.isMascotWidgetVisible, minOf(maxWidth, maxHeight))
             val isLandscapeSplit = layoutInfo.isLandscapeSplit
             val latestIsSplit by rememberUpdatedState(isLandscapeSplit)
 
@@ -1597,7 +1598,7 @@ fun BlockBlastHost(
                 val ultraCompactH = maxHeightDp < 460f
                 val panelWidthDp = (maxWidth.value * 0.31f).coerceIn(250f, 356f).dp
 
-                interactiveCanvas(Modifier.fillMaxSize(), true)
+                interactiveCanvas(Modifier.fillMaxSize().padding(start = foxDock.side), true)
 
                 Column(
                     modifier = Modifier
@@ -1699,7 +1700,8 @@ fun BlockBlastHost(
                     StudioStatusBannerSlot(
                         text = bbStatusText,
                         accent = bbStatusAccent,
-                        modifier = Modifier.widthIn(max = maxContentW)
+                        allowWrap = hubSettings.isMascotWidgetVisible,
+                        modifier = foxDock.space(Modifier.widthIn(max = maxContentW).fillMaxWidth())
                     )
 
                     interactiveCanvas(
@@ -1726,7 +1728,7 @@ fun BlockBlastHost(
                 (!isDuel || duelState.phase == DuelPhase.PLAYING) &&
                 !state.isLevelCompleted && !state.isGameOver
             ) {
-                GameFoxy(hubVm, HubGame.BLOCK_BLAST)
+                GameFoxy(hubVm, HubGame.BLOCK_BLAST, dock = if (layoutInfo.isLandscapeSplit) null else foxDock)
             }
 
             VictoryConfettiOverlay(active = state.isLevelCompleted)
@@ -1811,7 +1813,6 @@ fun BlockBlastHost(
                         showTutorial = true
                     },
                     onPowerProfileChange = hubVm::setPowerProfile,
-                onTabletModeChange = hubVm::setTabletModeEnabled,
                     onVisualStyleChange = hubVm::setVisualStyle,
                     onEffectsChange = hubVm::setEffectsEnabled,
                     onThemeChange = hubVm::setTheme,

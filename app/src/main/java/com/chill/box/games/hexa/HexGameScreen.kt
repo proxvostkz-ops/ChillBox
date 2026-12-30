@@ -240,7 +240,7 @@ fun HexGameScreen(
         val hexBanner = state.rewardBannerText ?: if (lastSlot)
             tr("Последняя клетка", "Last open cell") else null
         val subtitleText = if (state.mode == HexGameMode.CLASSIC) {
-            tr("Поле ${state.levelNumber}: ${state.levelName} • Серия: ${state.classicTotalScore}", "Board ${state.levelNumber}: ${state.levelName} • Run: ${state.classicTotalScore}")
+            tr("Поле ${state.levelNumber}: ${state.levelName} • Серия: ${state.classicTotalScore}", "Board ${state.levelNumber} • Run: ${state.classicTotalScore}")
         } else {
             val progressToBooster = state.infinityScore % LevelRepository.INFINITY_BOOSTER_STEP
             tr("Поле 7×8 • До бустера: $progressToBooster/${LevelRepository.INFINITY_BOOSTER_STEP}", "7×8 • Next booster: $progressToBooster/${LevelRepository.INFINITY_BOOSTER_STEP}")
@@ -527,7 +527,6 @@ fun HexGameScreen(
                     showTutorial = true
                 },
                 onPowerProfileChange = hubVm::setPowerProfile,
-                onTabletModeChange = hubVm::setTabletModeEnabled,
                     onVisualStyleChange = hubVm::setVisualStyle,
                     onEffectsChange = hubVm::setEffectsEnabled,
                 onThemeChange = hubVm::setTheme,

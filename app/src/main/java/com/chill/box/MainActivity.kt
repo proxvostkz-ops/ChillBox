@@ -95,12 +95,8 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         DriveSave.recover(this)
 
-        // Default orientation: tablets & foldables (sw >= 500dp) freely rotate; user can also toggle in Settings
-        val settingsPrefs = getSharedPreferences("chillbox_settings", MODE_PRIVATE)
-        val isLargeScreen = resources.configuration.smallestScreenWidthDp >= 600
-        val defaultTablet = resources.configuration.smallestScreenWidthDp >= 500
-        val initialTabletMode = settingsPrefs.getBoolean("tablet_mode_enabled", defaultTablet)
-        requestedOrientation = if (isLargeScreen || initialTabletMode) {
+        // Ignore obsolete manual overrides. Keep automatic tablet rotation.
+        requestedOrientation = if (resources.configuration.smallestScreenWidthDp >= 500) {
             ActivityInfo.SCREEN_ORIENTATION_FULL_USER
         } else {
             ActivityInfo.SCREEN_ORIENTATION_PORTRAIT

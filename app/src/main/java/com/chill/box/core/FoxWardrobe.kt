@@ -20,33 +20,20 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 
 @Composable
-internal fun FoxSettingsChip(visible: Boolean, modifier: Modifier, toggle: () -> Unit, open: () -> Unit) {
+internal fun FoxOutfitButton(modifier: Modifier, open: () -> Unit) {
     val p = LocalAppPalette.current
-    val sound = LocalUiClickSound.current
-    val label = tr("Образы Лисёнка", "Foxy outfits")
-    val switchLabel = tr("Показывать Лисёнка", "Show Foxy")
-    Volumetric3DSurface(modifier = modifier, faceTop = if (visible) p.accentSageSoft else p.surfaceTop,
-        faceBottom = if (visible) p.accentSageSoft else p.surfaceAlt,
-        lipColor = if (visible) p.accentSageLip else p.surfaceLip, borderColor = if (visible) p.accentSage else p.border,
-        cornerDp = 14.dp, depthDp = 4.5.dp, isAccentFace = visible) {
-        Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), verticalAlignment = Alignment.CenterVertically) {
-            Row(Modifier.weight(1f).fillMaxHeight().clickable(onClickLabel = label) { sound(); open() }
-                .padding(start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                FoxPortrait(MascotPose.GREETING, Modifier.size(28.dp))
-                Text(tr("Лисёнок", "Foxy"), Modifier.weight(1f, fill = false), color = p.textPrimary,
-                    fontWeight = FontWeight.Bold, fontSize = 12.sp, maxLines = 1, softWrap = false,
-                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                Text(" ›", color = p.textPrimary, fontWeight = FontWeight.Bold)
-            }
-            Box(Modifier.width(1.dp).height(20.dp).background(p.border))
-            Box(Modifier.widthIn(min = 44.dp).heightIn(min = 34.dp)
-                .clickable(role = Role.Switch) { sound(); toggle() }
-                .semantics { contentDescription = switchLabel
-                    toggleableState = if (visible) androidx.compose.ui.state.ToggleableState.On else androidx.compose.ui.state.ToggleableState.Off },
-                contentAlignment = Alignment.Center) {
-                Text(if (visible) tr("ВКЛ", "ON") else tr("ВЫКЛ", "OFF"), color = p.textPrimary,
-                    fontSize = 10.sp, fontWeight = FontWeight.ExtraBold)
-            }
+    Volumetric3DSurface(
+        modifier = modifier.height(settingsButtonHeight),
+        faceTop = p.surfaceTop, faceBottom = p.surface,
+        lipColor = p.surfaceLip, borderColor = p.border,
+        cornerDp = 14.dp, depthDp = 4.5.dp,
+        contentPadding = PaddingValues(horizontal = 5.dp), onClick = open
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            FoxPortrait(MascotPose.WELL_DONE, Modifier.size(30.dp), LocalOutfit.current)
+            Text(tr("Гардероб", "Wardrobe"), Modifier.weight(1f, fill = false), color = p.textPrimary,
+                fontWeight = FontWeight.Bold, fontSize = 12.sp, maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
         }
     }
 }
@@ -67,7 +54,7 @@ internal fun FoxWardrobe(hub: HubSettingsViewModel, dismiss: () -> Unit) {
                 .background(p.surface).border(2.dp, p.border, p.shape(22.dp)).padding(12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text(tr("Образы Лисёнка", "Foxy outfits"), Modifier.weight(1f),
+                    Text(tr("Гардероб", "Wardrobe"), Modifier.weight(1f),
                         color = p.textPrimary, fontWeight = FontWeight.ExtraBold, fontSize = 19.sp)
                     Text("$total / ${FoxOutfit.entries.size}", color = p.textPrimary, fontWeight = FontWeight.Bold)
                 }
@@ -143,42 +130,62 @@ private fun FriendshipCard(progress: FoxProgress) {
     val today = if (progress.friendship.last == java.time.LocalDate.now().toEpochDay())
         progress.friendship.moves else 0
     val shape = p.shape(16.dp)
+    val action = if (expanded) tr("Свернуть", "Show less")
+        else tr("Показать уровни дружбы", "Show friendship ranks")
+    val state = if (expanded) tr("Развёрнуто", "Expanded") else tr("Свёрнуто", "Collapsed")
     Column(Modifier.fillMaxWidth().clip(shape).background(p.surfaceTop)
         .border(p.frameBorderDp(1.dp), p.border, shape)
-        .clickable { expanded = !expanded }.padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(7.dp)) {
+        .semantics { stateDescription = state }
+        .clickable(role = Role.Button, onClickLabel = action) { expanded = !expanded }
+        .padding(horizontal = 9.dp, vertical = 7.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text(tr("Дружба", "Friendship") + " · ${rank.ordinal + 1}/9",
-                    color = p.textSecondary, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                Text(tr(rank.ru, rank.en), color = p.textPrimary, fontSize = 17.sp, fontWeight = FontWeight.ExtraBold)
+                Text(tr("Дружба", "Friendship") + " · ${rank.ordinal + 1}/${FoxRank.entries.size}",
+                    color = p.textSecondary, fontWeight = FontWeight.Bold, fontSize = 12.sp, lineHeight = 15.sp)
+                Text(tr(rank.ru, rank.en), color = p.textPrimary, fontSize = 16.sp, lineHeight = 19.sp,
+                    fontWeight = FontWeight.ExtraBold)
             }
-            FoxPortrait(MascotPose.WELL_DONE, Modifier.size(54.dp))
+            FoxPortrait(MascotPose.WELL_DONE, Modifier.size(38.dp))
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
             for (step in FoxRank.entries) {
                 val filled = step.days <= days
-                Box(Modifier.weight(1f).height(7.dp).clip(p.shape(3.dp))
+                Box(Modifier.weight(1f).height(6.dp).clip(p.shape(3.dp))
                     .background(if (filled) p.accentSage else p.surfaceLip)
                     .border(1.dp, if (filled) p.textPrimary else p.border, p.shape(3.dp)))
             }
         }
-        Text(tr(greeting.first, greeting.second), color = p.textPrimary, fontSize = 14.sp)
         Text(tr("Дней вместе", "Days together") + " · $days" +
             (next?.let { " / ${it.days}  ·  " + tr(it.ru, it.en) } ?: ""),
-            color = p.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+            color = p.textPrimary, fontSize = 13.sp, lineHeight = 16.sp, fontWeight = FontWeight.Bold)
         Text(if (today >= 3) tr("Сегодняшний день засчитан ✓", "Today counts ✓")
             else tr("Одиночные ходы сегодня · $today/3", "Solo moves today · $today/3"),
-            color = p.textSecondary, fontSize = 12.sp)
-        Text(if (expanded) tr("Свернуть  ▴", "Show less  ▴") else tr("Все уровни дружбы  ▾", "All friendship ranks  ▾"),
-            color = p.textPrimary, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+            color = p.textSecondary, fontSize = 12.sp, lineHeight = 15.sp)
+        val bar = p.shape(10.dp)
+        Row(Modifier.fillMaxWidth().heightIn(min = 36.dp)
+            .background(p.accentSageSoft, bar).border(p.frameBorderDp(1.dp), p.accentSage, bar)
+            .padding(horizontal = 10.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Text(action, Modifier.weight(1f), color = p.textPrimary, fontSize = 13.sp,
+                lineHeight = 16.sp, fontWeight = FontWeight.ExtraBold)
+            Canvas(Modifier.size(22.dp)) {
+                val dy = size.height * (if (expanded) -0.16f else 0.16f)
+                val tip = center.copy(y = center.y + dy)
+                for (side in listOf(-1f, 1f)) {
+                    val end = center.copy(x = center.x + side * size.width * 0.33f, y = center.y - dy)
+                    drawLine(p.textPrimary, end, tip, 3.dp.toPx(), androidx.compose.ui.graphics.StrokeCap.Round)
+                }
+            }
+        }
         if (expanded) {
+            Text(tr(greeting.first, greeting.second), color = p.textPrimary, fontSize = 13.sp, lineHeight = 16.sp)
             Text(tr("Три хода в любых одиночных играх за день. Пропуски не сбрасывают дружбу. Дни считаются и со скрытым Лисёнком.",
                 "Make three solo moves across any games in a day. Skips never reset friendship. Days count even when Foxy is hidden."),
                 color = p.textSecondary, fontSize = 12.sp)
             for (step in FoxRank.entries) {
                 Row(Modifier.fillMaxWidth().background(if (rank == step) p.accentSageSoft else p.surface,
-                    p.shape(9.dp)).padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    p.shape(9.dp)).padding(horizontal = 8.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(if (step.days <= days) "✓ " else "${step.ordinal+1}  ", color = p.textPrimary)
                     Text(tr(step.ru, step.en), Modifier.weight(1f), color = p.textPrimary, fontSize = 13.sp,
                         fontWeight = if (rank == step) FontWeight.ExtraBold else FontWeight.Medium)

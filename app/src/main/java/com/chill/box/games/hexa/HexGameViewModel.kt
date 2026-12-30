@@ -40,9 +40,9 @@ class HexGameViewModel(app: Application) : AndroidViewModel(app) {
         if (!prefs.getBoolean("coins_migrated_to_shared_stars", false)) {
             val legacyCoins = prefs.getInt("coins", 0).coerceAtLeast(0)
             if (legacyCoins > 0) {
-                hubVm.addStars(legacyCoins)
+                hubVm.awardOnce("legacy_hex_coins", legacyCoins)
             }
-            prefs.edit().putBoolean("coins_migrated_to_shared_stars", true).putInt("coins", 0).apply()
+            prefs.edit().putBoolean("coins_migrated_to_shared_stars", true).remove("coins").apply()
         }
         syncCoinsFromHub()
     }
@@ -77,8 +77,13 @@ class HexGameViewModel(app: Application) : AndroidViewModel(app) {
             hv.addStars(amount, if (duelRng == null) com.chill.box.core.HubGame.HEXA_SORT else null)
             syncCoinsFromHub()
         } else {
-            val next = (hubSettingsPrefs.getInt("chillbox_stars", 500) + amount).coerceAtMost(999_999)
-            hubSettingsPrefs.edit().putInt("chillbox_stars", next).apply()
+            val balance = com.chill.box.core.creditStars(
+                hubSettingsPrefs.getInt("chillbox_stars", 500),
+                hubSettingsPrefs.getLong("play_v1_pending", 0), amount.toLong()
+            )
+            val next = balance.bank
+            hubSettingsPrefs.edit().putInt("chillbox_stars", next)
+                .putLong("play_v1_pending", balance.pending).apply()
             _uiState.update { it.copy(coins = next) }
         }
     }
@@ -263,7 +268,6 @@ class HexGameViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun sharedStatsEditor(st: HexUiState) =
         prefs.edit()
-            .putInt("coins", st.coins)
             .putInt("hammer_count", st.hammerCount)
             .putInt("move_count", st.moveCount)
             .putInt("refresh_count", st.refreshCount)

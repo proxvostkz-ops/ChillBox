@@ -1698,6 +1698,7 @@ fun Match3GameHost(
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val layoutInfo = computeWindowLayout(maxWidth.value, maxHeight.value)
             val isTablet = layoutInfo.isTablet
+            val foxDock = com.chill.box.core.rememberFoxDock(hubSettings.isMascotWidgetVisible, minOf(maxWidth, maxHeight))
 
             val m3Boosters = listOf(
                 StudioBoosterSpec(
@@ -1752,7 +1753,7 @@ fun Match3GameHost(
                     modifier = Modifier
                         .fillMaxSize()
                         .safeDrawingPadding()
-                        .padding(horizontal = 24.dp, vertical = 14.dp),
+                        .padding(start = maxOf(24.dp, foxDock.side + 8.dp), end = 24.dp, top = 14.dp, bottom = 14.dp),
                     horizontalArrangement = Arrangement.spacedBy(20.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -1874,7 +1875,8 @@ fun Match3GameHost(
                     StudioStatusBannerSlot(
                         text = m3StatusText,
                         accent = m3StatusAccent,
-                        modifier = Modifier.widthIn(max = maxContentW)
+                        allowWrap = hubSettings.isMascotWidgetVisible,
+                        modifier = foxDock.space(Modifier.widthIn(max = maxContentW).fillMaxWidth())
                     )
 
                     boardCanvas(
@@ -1899,7 +1901,7 @@ fun Match3GameHost(
                 (!isDuel || duelState.phase == DuelPhase.PLAYING) &&
                 !state.isLevelCompleted
             ) {
-                GameFoxy(hubVm, HubGame.MATCH_THREE)
+                GameFoxy(hubVm, HubGame.MATCH_THREE, dock = if (layoutInfo.isLandscapeSplit) null else foxDock)
             }
 
             if (state.noMoves && state.campaignDialog == null && !isDuel) {
@@ -1982,7 +1984,6 @@ fun Match3GameHost(
                         showTutorial = true
                     },
                     onPowerProfileChange = hubVm::setPowerProfile,
-                onTabletModeChange = hubVm::setTabletModeEnabled,
                     onVisualStyleChange = hubVm::setVisualStyle,
                     onEffectsChange = hubVm::setEffectsEnabled,
                     onThemeChange = hubVm::setTheme,

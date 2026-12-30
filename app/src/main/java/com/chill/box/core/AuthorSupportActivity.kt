@@ -39,17 +39,27 @@ private const val CARD = "4002890056685054"
 internal fun AuthorSupportButton(onClick: () -> Unit) {
     val palette = LocalAppPalette.current
     val gold = when {
-        palette.isHighContrast -> SupportGold(Color(0xFFFFDA55), Color(0xFFFFDA55), Color.Black, Color.Black)
-        palette.isDarkSurface -> SupportGold(Color(0xFFFFD984), Color(0xFFD49A30), Color(0xFF231400), Color(0xFFFFE1A0))
-        else -> SupportGold(Color(0xFFFFE6A0), Color(0xFFE8B649), Color(0xFF291900), Color(0xFF8A580D))
+        palette.isHighContrast -> Color(0xFFFFDA55)
+        palette.isDarkSurface -> Color(0xFFF2BB50)
+        else -> Color(0xFFFFD16C)
     }
-    SupportActionButton(
-        tr("Угостить автора кофе", "Buy the author a coffee"), palette,
-        gold.top, gold.bottom, gold.ink, gold.border, onClick
-    )
+    val edge = when {
+        palette.isHighContrast -> Color.Black
+        palette.isDarkSurface -> Color(0xFFFFE1A0)
+        else -> Color(0xFF8A580D)
+    }
+    Button(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth().height(settingsButtonHeight),
+        shape = palette.shape(14.dp),
+        border = BorderStroke(palette.frameBorderDp(1.8.dp), edge),
+        colors = ButtonDefaults.buttonColors(containerColor = gold, contentColor = Color.Black),
+        contentPadding = PaddingValues(horizontal = 6.dp)
+    ) {
+        Text(tr("Угостить автора кофе", "Buy the author a coffee"),
+            fontWeight = FontWeight.ExtraBold, fontSize = 16.sp, textAlign = TextAlign.Center)
+    }
 }
-
-private data class SupportGold(val top: Color, val bottom: Color, val ink: Color, val border: Color)
 
 @Composable
 private fun SupportActionButton(

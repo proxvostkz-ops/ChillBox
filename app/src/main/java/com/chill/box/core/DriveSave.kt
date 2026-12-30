@@ -52,8 +52,10 @@ internal object DriveSave {
         _status.value = CloudSync.SAVED
     }
 
-    @Synchronized fun recover(c: Context) {
-        if (!journal(c).baseFile.exists()) return
+    // Recovery shares only the local journal transaction, never the network monitor.
+    private val journalLock = Any()
+    fun recover(c: Context) = synchronized(journalLock) {
+        if (!journal(c).baseFile.exists()) return@synchronized
         _status.value = CloudSync.ERROR
         runCatching { rollback(c) }
     }
@@ -154,6 +156,11 @@ internal object DriveSave {
     fun describeCopy(token: String, copy: Copy) = describe(call(token,"drive/v3/files/"+copy.id+"?alt=media"))
     @Synchronized fun restore(c:Context,token:String,copy:Copy){
         val raw=call(token,"drive/v3/files/"+copy.id+"?alt=media")
+        synchronized(journalLock) {
+            installCopy(c, copy, raw)
+        }
+    }
+    private fun installCopy(c: Context, copy: Copy, raw: String) {
         check(!journal(c).baseFile.exists())
         val old=snapshot(c)
         journal(c).writeText(JSONObject().put("local",old).put("link",link(c) ?: JSONObject.NULL).toString())

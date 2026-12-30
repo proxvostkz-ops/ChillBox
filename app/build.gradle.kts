@@ -13,8 +13,8 @@ android {
         applicationId = "com.coldstar.chillbox"
         minSdk = 26
         targetSdk = 36
-        versionCode = 109
-        versionName = "3.0.68"
+        versionCode = 113
+        versionName = "3.0.72"
         val key = providers.gradleProperty("CHILLTOWN_PLAY_PUBLIC_KEY").orNull.orEmpty().trim()
         require(key.matches(Regex("[a-zA-Z0-9+/=]*")))
         buildConfigField("String", "TOWN_PLAY_KEY", "\"$key\"")

@@ -63,8 +63,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
 
 object ChillVersionInfo {
-    const val CURRENT_VERSION_CODE = 109
-    const val CURRENT_VERSION_NAME = "3.0.68"
+    const val CURRENT_VERSION_CODE = 113
+    const val CURRENT_VERSION_NAME = "3.0.72"
 }
 
 data class ChangelogEntry(
@@ -76,6 +76,10 @@ data class ChangelogEntry(
 )
 
 val CHILL_CHANGELOG: List<ChangelogEntry> = listOf(
+    ChangelogEntry(113, "3.0.72", "Звёзды и удобство игры", "Декабрь 2026", listOf("Лишние звёзды при полной копилке сохраняются в запасе. Исправили повторное начисление в Гекса-стопках, размещение Лисёнка и панель бустеров в Бриксах.", "В разделе «О проекте» доступна политика конфиденциальности.")),
+    ChangelogEntry(112, "3.0.71", "Гардероб Лисёнка", "Декабрь 2026", listOf("Кнопка «Гардероб» в настройках показывает Лисёнка в выбранном костюме.")),
+    ChangelogEntry(111, "3.0.70", "Гардероб", "Декабрь 2026", listOf("Карточка дружбы стала компактнее. Нажми на неё, чтобы увидеть все уровни дружбы.")),
+    ChangelogEntry(110, "3.0.69", "Настройки", "Декабрь 2026", listOf("Лисёнка и его образы теперь настраивают отдельными кнопками. Выровняли высоту кнопок и обновили оформление кнопки поддержки автора.")),
     ChangelogEntry(109, "3.0.68", "Энергосбережение", "Декабрь 2026", listOf("Анимации поля в «Балансе» рассчитаны на 60 кадров в секунду, в «Экономии» на 30. Во время звонков и при нагреве нагрузка снижается автоматически.")),
     ChangelogEntry(108, "3.0.67", "Три в ряд", "Декабрь 2026", listOf("Уменьшили значки бонусов. Теперь ромбы насыщенно-синие, а пятиконечные звёзды остались красными.")),
     ChangelogEntry(107, "3.0.66", "Интерфейс и графика", "Декабрь 2026", listOf("Исправлены отступы у системных панелей, стили в контрастной теме и самоцветы 16-бит в «Три в ряд».")),
@@ -581,6 +585,10 @@ val CHILL_CHANGELOG: List<ChangelogEntry> = listOf(
 
 
 val CHILL_CHANGELOG_EN: List<ChangelogEntry> = listOf(
+    ChangelogEntry(113, "3.0.72", "Stars and game controls", "December 2026", listOf("Excess stars are kept in reserve. Fixed duplicate credit in Hexa Stacks, Foxy placement and the landscape booster bar in Brix.", "The privacy policy is available under About.")),
+    ChangelogEntry(112, "3.0.71", "Foxy’s wardrobe", "December 2026", listOf("The Wardrobe button in Settings shows Foxy in the selected outfit.")),
+    ChangelogEntry(111, "3.0.70", "Wardrobe", "December 2026", listOf("Tap the compact friendship card to see all friendship ranks.")),
+    ChangelogEntry(110, "3.0.69", "Settings", "December 2026", listOf("Foxy visibility and outfits now have separate buttons. Settings buttons have a consistent height and the coffee button has a clearer label.")),
     ChangelogEntry(109, "3.0.68", "Energy use", "December 2026", listOf("Board animations target 60 FPS in Balanced and 30 FPS in Eco. Calls and heat temporarily reduce graphics load.")),
     ChangelogEntry(108, "3.0.67", "Match 3", "December 2026", listOf("Special icons are smaller. Diamonds are now deep blue, while five-pointed stars stay red.")),
     ChangelogEntry(107, "3.0.66", "Screen layout and graphics", "December 2026", listOf("Improved spacing around system bars, high contrast styles and 16-bit Match 3 gems.")),

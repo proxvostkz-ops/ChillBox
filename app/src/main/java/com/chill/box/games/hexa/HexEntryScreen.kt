@@ -33,7 +33,8 @@ fun HexaGameHost(
     val vm: HexGameViewModel = viewModel()
     val state by vm.uiState.collectAsState()
 
-    LaunchedEffect(resumeMode, duelSeed) {
+    LaunchedEffect(vm, hubVm, resumeMode, duelSeed) {
+        vm.attachHubVm(hubVm)
         if (duelSeed == null && resumeMode != null) {
             HexGameMode.entries.firstOrNull { it.name == resumeMode }?.let(vm::openMode)
         }
@@ -41,9 +42,6 @@ fun HexaGameHost(
     RecordSoloJourney(hubVm, HubGame.HEXA_SORT, state.mode.name, duelSeed == null &&
         state.screen == HexSubScreen.GAME, state.infinityBestScore.takeIf { state.mode == HexGameMode.INFINITY })
     val sharedStars by hubVm.stars.collectAsState()
-    LaunchedEffect(vm, hubVm) {
-        vm.attachHubVm(hubVm)
-    }
     LaunchedEffect(sharedStars) {
         vm.syncCoinsFromHub()
     }

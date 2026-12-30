@@ -1206,6 +1206,7 @@ fun Lines98GameHost(
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val layoutInfo = computeWindowLayout(maxWidth.value, maxHeight.value)
             val isTablet = layoutInfo.isTablet
+            val foxDock = com.chill.box.core.rememberFoxDock(hubSettings.isMascotWidgetVisible, minOf(maxWidth, maxHeight))
 
             val l98Boosters = listOf(
                 StudioBoosterSpec(
@@ -1252,7 +1253,7 @@ fun Lines98GameHost(
                     modifier = Modifier
                         .fillMaxSize()
                         .safeDrawingPadding()
-                        .padding(horizontal = 24.dp, vertical = 14.dp),
+                        .padding(start = maxOf(24.dp, foxDock.side + 8.dp), end = 24.dp, top = 14.dp, bottom = 14.dp),
                     horizontalArrangement = Arrangement.spacedBy(20.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -1405,10 +1406,7 @@ fun Lines98GameHost(
                         DuelOpponentHudBar(duel = duelState, goalHint = tr("Цель: 200", "Goal: 200"), modifier = Modifier.widthIn(max = maxContentW).padding(bottom = 4.dp))
                     }
                     Row(
-                        modifier = Modifier
-                            .widthIn(max = maxContentW)
-                            .fillMaxWidth()
-                            .height(34.dp),
+                        modifier = foxDock.space(Modifier.widthIn(max = maxContentW).fillMaxWidth()).height(34.dp),
                         horizontalArrangement = Arrangement.Center,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -1417,7 +1415,7 @@ fun Lines98GameHost(
                                 text = l98BannerOverride,
                                 accent = true,
                                 fontSizeSp = 16,
-                                maxLines = 1
+                                maxLines = 2
                             )
                         } else {
                             Text(
@@ -1467,7 +1465,7 @@ fun Lines98GameHost(
                 (!isDuel || duelState.phase == DuelPhase.PLAYING) &&
                 !state.isGameOver
             ) {
-                GameFoxy(hubVm, HubGame.LINES_98)
+                GameFoxy(hubVm, HubGame.LINES_98, dock = if (layoutInfo.isLandscapeSplit) null else foxDock)
             }
 
             if (state.isGameOver && !isDuel) {
@@ -1515,7 +1513,6 @@ fun Lines98GameHost(
                         showTutorial = true
                     },
                     onPowerProfileChange = hubVm::setPowerProfile,
-                onTabletModeChange = hubVm::setTabletModeEnabled,
                     onVisualStyleChange = hubVm::setVisualStyle,
                     onEffectsChange = hubVm::setEffectsEnabled,
                     onThemeChange = hubVm::setTheme,

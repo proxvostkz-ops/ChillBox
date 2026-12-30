@@ -13,6 +13,19 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class JourneyRegressionTest {
+    @Test fun fullBankKeepsReward() {
+        assertEquals(StarBalance(999999, 25), creditStars(999999, 0, 25))
+    }
+    @Test fun partialRewardRefillsAfterSpending() {
+        val full = creditStars(999990, 0, 25)
+        assertEquals(StarBalance(999999, 16), full)
+        assertEquals(StarBalance(999883, 0), creditStars(full.bank - 132, full.pending, 0))
+    }
+    @Test fun overflowSurvivesRepeatedCredits() {
+        assertEquals(StarBalance(999999, 2000), creditStars(999999, 1000, 1000))
+        assertEquals(StarBalance(500, 0), creditStars(500, 0, 0))
+    }
+
     @Test fun hexScoreShowsTheWholeRunExactlyOnce() {
         for (size in listOf(9, 10, 11, 17, 24, 50)) {
             val cell = HexCell(HexCoord(0,0), List(size) { TileColor.SAGE })

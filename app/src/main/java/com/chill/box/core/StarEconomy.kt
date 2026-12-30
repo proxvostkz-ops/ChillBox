@@ -43,3 +43,14 @@ internal object StarEconomy {
     }
     fun milestoneReward(index: Int): Int = 8 + index.coerceIn(0, 6) * 3
 }
+
+internal data class StarBalance(val bank: Int, val pending: Long)
+
+internal fun creditStars(bank: Int, pending: Long, reward: Long): StarBalance {
+    val space = (999_999 - bank.coerceIn(0, 999_999)).toLong()
+    val reserve = pending.coerceAtLeast(0)
+    val incoming = reward.coerceIn(0, Long.MAX_VALUE - reserve)
+    val total = reserve + incoming
+    val added = minOf(space, total)
+    return StarBalance(bank + added.toInt(), total - added)
+}
